@@ -101,7 +101,12 @@ bytes) is compared on a raw socket, byte for byte.
   blocking and non-blocking servers; fixed a memory-exhaustion bug (a 16 MB bulk
   header reserved 16 MB before any data arrived): 300 such clients now hold
   20 MB of heap instead of 4.8 GB.
-- Test suite: 534 JUnit 5 tests, all green (as of RJ-44).
+- Built a single-threaded NIO event loop (Redis's model) beside the
+  virtual-thread model, sharing every command, the AOF and the admin API: group
+  commit falls out of the loop (one fsync per pass), replies are written
+  non-blocking after the command — which cut the `KEYS *` stall on 1M keys from
+  663 ms to 127 ms.
+- Test suite: 542 JUnit 5 tests, all green (as of RJ-45).
 
 ---
 
@@ -1280,6 +1285,62 @@ request is not "idle"; a 3 MB bulk fed in 64 KB pieces arrives intact; the
 RJ-29 header-only case holds ≤ 1 KB. Live: the RJ-29 reproduction above; 28/29
 protocol cases byte-identical to Redis (the 29th is the deliberate strict
 framing); phase 2/3 sessions and the sorted-set and expiry raw suites unchanged.
+
+### RJ-45 — the single-threaded NIO event loop (`--io eventloop`)
+
+*2026-12-01*
+
+**What it is** (`net/EventLoop`): one thread, one `java.nio.channels.Selector`,
+every socket non-blocking — Redis's model. Each pass of the loop:
+
+1. **read** every ready client until its socket is empty, feed its
+   `RespDecoder` (RJ-44), run each whole command into that client's in-memory
+   reply buffer;
+2. **one AOF wait for the whole pass** — with `fsync always`, one fsync for
+   however many clients wrote, exactly what Redis's `beforeSleep()` does;
+3. **write** the replies non-blocking; whatever a socket won't take yet waits
+   for `OP_WRITE`, which is only asked for while something is pending.
+
+Everything else is shared with the thread model: the same commands, the same
+`CommandHandler` (it gained a "defer AOF waits" mode so the loop can wait once
+per batch), the AOF, the expiry collector and the admin API. Commands still take
+the keyspace lock, but only the collector and admin threads ever compete for it
+here.
+
+Details that mattered:
+- **Protocol errors:** the error goes out, then the socket is half-closed and
+  input is read and dropped for up to 1 s before closing — otherwise unread
+  input makes the kernel send a reset and the client never sees the error (the
+  thread model's 1 s drain, done without blocking).
+- **Clients vanishing mid-command** just get closed; nobody else notices.
+- **`TCP_NODELAY`** on in both models now, as Redis does, so the benchmark
+  compares the models and not Nagle's algorithm.
+- Pick with `--io threads` (default for now) or `--io eventloop`.
+
+**Same behaviour as the thread model** — every check rerun against the loop:
+phase 2/3 `redis-cli` sessions identical to real Redis (bar the known `EXPIRE …
+NX`); 28/29 protocol cases byte-identical (the 29th is the deliberate strict
+framing); the 105-command expiry suite and the 104-command wrong-type suite
+byte-identical; the sorted-set suite with only its 2 known differences; a
+`redis-cli --pipe` load clean; `kill -9` under load with `always` and
+`everysec` — 0 acknowledged writes lost in 4 runs.
+
+**One thing it fixed on the way:** the RJ-39 finding. Replies are built in
+memory and written after the command finishes, never to a socket under the lock:
+
+| `KEYS *` on 1M keys — worst stall for another client | |
+|---|---|
+| thread model | 663 ms |
+| **event loop** | **127 ms** |
+| real Redis | 289 ms |
+
+**Checked:** `mvn clean test` — 542 tests, including `EventLoopTest` over real
+sockets: commands and inline; a 1,000-command pipeline answered in order; 50
+concurrent clients × 200 pushes to one list = exactly 10,000; a 1.5 MB reply
+that has to go out through partial writes arrives whole; a protocol error is
+answered and then the connection closes, and the server keeps serving others;
+a client dying mid-command hurts nobody; under `fsync always`, 10 clients ×
+30 acknowledged writes all replay from the log.
 
 ---
 

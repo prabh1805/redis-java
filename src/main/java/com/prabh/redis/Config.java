@@ -6,7 +6,13 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 // command line, redis-server style: --port 6379 --appendonly yes --appendfsync everysec --dir .
-public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsync, Path dir) {
+public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsync, Path dir, Io io) {
+
+    // how client connections are served - the phase 6 experiment
+    public enum Io {
+        THREADS,   // a virtual thread per connection, blocking I/O, commands under the keyspace lock
+        EVENTLOOP  // one thread, a selector, non-blocking sockets - redis's model
+    }
 
     public static Config parse(String[] args) {
         int port = 6379;
@@ -14,6 +20,7 @@ public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsyn
         boolean appendOnly = false;
         Aof.Fsync fsync = Aof.Fsync.EVERYSEC;
         Path dir = Path.of(".");
+        Io io = Io.THREADS;
         for (int i = 0; i < args.length; i++) {
             String name = args[i];
             if (i + 1 >= args.length) {
@@ -26,10 +33,11 @@ public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsyn
                 case "--appendonly" -> appendOnly = yesNo(name, value);
                 case "--appendfsync" -> fsync = Aof.Fsync.valueOf(value.toUpperCase(Locale.ROOT));
                 case "--dir" -> dir = Path.of(value);
+                case "--io" -> io = Io.valueOf(value.toUpperCase(Locale.ROOT));
                 default -> throw new IllegalArgumentException("unknown option " + name);
             }
         }
-        return new Config(port, adminPort, appendOnly, fsync, dir);
+        return new Config(port, adminPort, appendOnly, fsync, dir, io);
     }
 
     private static boolean yesNo(String name, String value) {

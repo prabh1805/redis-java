@@ -229,8 +229,8 @@ to ~9k SET/s. Rewrite and snapshot pauses measured (no fork in Java).
 **Build** (tickets RJ-44..46)
 
 - [x] Incremental RESP decoder shared by both models — also fixes RJ-29 (RJ-44)
-- [ ] Single-threaded NIO event loop as an alternative to virtual threads (RJ-45)
-- [ ] A switch to run either (RJ-45)
+- [x] Single-threaded NIO event loop as an alternative to virtual threads (RJ-45)
+- [x] A switch to run either: `--io threads|eventloop` (RJ-45)
 - [ ] Same `redis-benchmark` against both, at 1 / 10 / 50 / 200 / 1000 connections (RJ-46)
 
 **Done when:** there's a table of ops/sec and p99 for both models at several

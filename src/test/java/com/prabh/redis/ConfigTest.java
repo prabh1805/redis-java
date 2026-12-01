@@ -16,6 +16,14 @@ class ConfigTest {
         assertEquals(8080, c.adminPort());
         assertFalse(c.appendOnly());
         assertEquals(Aof.Fsync.EVERYSEC, c.fsync());
+        assertEquals(Config.Io.THREADS, c.io());
+    }
+
+    @Test
+    void picksTheIoModel() {
+        assertEquals(Config.Io.EVENTLOOP, Config.parse(new String[]{"--io", "eventloop"}).io());
+        assertEquals(Config.Io.THREADS, Config.parse(new String[]{"--io", "threads"}).io());
+        assertThrows(IllegalArgumentException.class, () -> Config.parse(new String[]{"--io", "fibers"}));
     }
 
     @Test

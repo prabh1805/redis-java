@@ -25,6 +25,8 @@ public class CommandHandler {
     private final Aof aof;
     // where this client's last write sits in the AOF; the reply waits until it's written out
     private long aofPosition = -1;
+    // the event loop waits once for a whole batch of clients instead of once per command
+    private boolean deferAofWait;
 
     public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry) {
         this(respWriter, keyspace, registry, new Stats(), null);
@@ -53,7 +55,7 @@ public class CommandHandler {
             respWriter.writeError(unknownCommandError(command));
         } else if (arityMatches(command.size(), cmd.arity())) {
             execute(cmd, command);
-            if (aofPosition >= 0) {
+            if (aofPosition >= 0 && !deferAofWait) {
                 // outside the keyspace lock: other clients keep going while this one waits for the disk
                 aof.waitFor(aofPosition);
                 aofPosition = -1;
@@ -62,6 +64,19 @@ public class CommandHandler {
             respWriter.writeError("ERR wrong number of arguments for '" + name + "' command");
         }
         respWriter.flush();
+    }
+
+    // the event loop calls this once: from then on the handler only notes AOF positions and the
+    // loop collects them with takeAofPosition(), waiting once per batch - redis's ordering
+    public void deferAofWaits() {
+        deferAofWait = true;
+    }
+
+    // the furthest AOF position written since the last call, or -1
+    public long takeAofPosition() {
+        long position = aofPosition;
+        aofPosition = -1;
+        return position;
     }
 
     private void execute(Command cmd, List<byte[]> command) throws IOException {

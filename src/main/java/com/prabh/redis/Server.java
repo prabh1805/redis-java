@@ -40,6 +40,7 @@ import com.prabh.redis.command.zset.ZrangebyscoreCommand;
 import com.prabh.redis.command.zset.ZremCommand;
 import com.prabh.redis.command.zset.ZscoreCommand;
 import com.prabh.redis.net.ByteReader;
+import com.prabh.redis.net.EventLoop;
 import com.prabh.redis.persistence.Aof;
 import com.prabh.redis.persistence.AofLoader;
 import com.prabh.redis.persistence.AofRewriter;
@@ -132,11 +133,20 @@ public class Server {
         stats.start();
         AdminServer admin = new AdminServer(config.adminPort(), keyspace, stats);
         admin.start();
+        if (config.io() == Config.Io.EVENTLOOP) {
+            server.serverSocket.close();
+            EventLoop loop = new EventLoop(config.port(), keyspace, commandRegistry, stats, appendOnly);
+            System.out.println("Listening on port " + loop.port() + " (event loop), dashboard on http://localhost:" + admin.port());
+            loop.run();
+            return;
+        }
         System.out.println("Listening on port " + server.serverSocket.getLocalPort()
-                + ", dashboard on http://localhost:" + admin.port());
+                + " (thread per connection), dashboard on http://localhost:" + admin.port());
         while(true){
             Socket clientSocket = server.acceptClient();
 
+            // same as the event loop and redis: small replies go out now, not after Nagle's delay
+            clientSocket.setTcpNoDelay(true);
             Thread.ofVirtual().start(() -> {
                 stats.clientConnected();
                 try (clientSocket) {

@@ -138,8 +138,8 @@ cases, 374 JUnit tests green. Details in [WORKLOG.md](WORKLOG.md).
 - [x] Separate expiry table: key → expiry timestamp (RJ-34)
 - [x] Lazy deletion — an expired key is deleted the moment anything touches it.
       Pulled forward into RJ-34: expired keys have to be invisible from day one
-- [ ] Naive full scan **first**, deliberately (RJ-35)
-- [ ] Measure it with a million keys, watch it fall over (RJ-35)
+- [x] Naive full scan **first**, deliberately (RJ-35)
+- [x] Measure it with a million keys, watch it fall over (RJ-35) — numbers in WORKLOG
 - [ ] Replace the scan with active sampling at 10Hz; before/after numbers (RJ-36)
 
 **Done when:** a million keys with TTLs are collected steadily, with no CPU

@@ -60,8 +60,11 @@ bytes) is compared on a raw socket, byte for byte.
   105 commands run against a live Redis with real time passing — including
   64-bit overflow boundaries and Redis's nearest-second TTL rounding. Time is
   injected into the keyspace, so tests run on a controllable clock with no sleeps.
-- Test suite: 414 JUnit 5 tests, all green, no sockets, fixed seeds
-  (as of RJ-34).
+- Built the deliberately naive expiry collector first and measured it falling
+  over: scanning 1M → 4M TTL keys at 10Hz under the keyspace lock grew sweeps
+  from 18 → 58 ms, idle CPU from 17% → 34% of a core and worst client stall
+  from 21 → 106 ms — while expiring nothing — against a 0% / 1.5 ms baseline.
+- Test suite: 421 JUnit 5 tests, all green (as of RJ-35).
 
 ---
 
@@ -603,3 +606,76 @@ moved from `CommandHandler` to `util/ErrorText` so both use it.
 **Checked:** `mvn clean test` — 414 tests; **105-command raw-socket run against
 real Redis, with real time passing (0.6s and 1.2s sleeps), byte-identical**;
 30-command `redis-cli` session identical except the deliberate `EXPIRE … NX`.
+
+### RJ-35 — the naive collector, measured
+
+*2026-12-01*
+
+**What it is.** `ExpiryCollector`: one daemon platform thread, every 100 ms,
+takes the keyspace lock and walks the *entire* expiry table
+(`Keyspace.sweepExpired()`), deleting whatever is past its deadline. Naive on
+purpose — the cost is proportional to the number of keys with a TTL, whether or
+not any are due, and every client waits while it runs. It prints one line per
+5 s (`expiry: 40 sweeps, avg 18.7 ms, max 30.3 ms, removed 0 keys`) when sweeps
+are slow or keys were removed.
+
+**`DBSIZE`** (arity 1) added as the observable — real Redis's DBSIZE counts
+expired keys nothing has removed yet (checked with Redis's own active expiry
+switched off), which is exactly "memory held by dead keys". Ours does the same.
+
+**How it was measured.** Fresh server per run; keys loaded with
+`redis-cli --pipe`; idle CPU from `ps` CPU-time over 10 s;
+`redis-benchmark -t get -n 200000 -c 50 -r 1000000`; worst stall from
+`redis-cli --latency` over 10 s. Scripts kept with the session (not in the repo).
+
+**Steady state — keys with a 1-hour TTL, so nothing is due:**
+
+| | baseline: 1M keys, no TTL | 1M TTL keys | 2M | 4M |
+|---|---|---|---|---|
+| Avg sweep (lock held) | — | 18–23 ms | 29–31 ms | 54–63 ms (worst 388) |
+| Sweeps per 5 s (target 50) | — | 40 | 38 | 30–32 |
+| Idle CPU, one core | 0% | 17% | 24% | 34% |
+| Worst client stall | 1.5 ms | 21 ms | 33 ms | 106 ms |
+| Avg PING latency | 0.26 ms | 1.7 ms | 2.9 ms | 7.5 ms |
+| GET throughput | 141k/s | 125k/s | 109k/s | 98k/s |
+
+That's the fall-over: linear cost for zero useful work. At 4M the sweep can no
+longer keep its 10 Hz schedule, and a client is stuck behind the lock for up to
+a tenth of a second. A server with 10M TTL keys would spend most of its time
+scanning.
+
+**Mass expiry — 1M keys with the same 30 s TTL** (deadlines spread over the
+~1.5 s the load took). Three runs ours, two runs real Redis 8.10.3:
+
+| | ours, naive scan | real Redis (active sampling) |
+|---|---|---|
+| All gone, relative to the last deadline | +0.03 to +0.06 s | +0.94 to +1.06 s |
+| Client p99 while expiring | 15–20 ms | 15–16 ms |
+| Worst client stall | 31–37 ms (one earlier run: 288 ms) | 27–29 ms |
+
+Mass expiry is *not* where the naive scan hurts — it reclaims promptly, because
+it looks at everything. Redis deliberately reclaims more slowly (bounded work
+per cycle) in exchange for never scanning what isn't due. The bill for the naive
+approach comes in the steady state above, every second, forever.
+
+**Measurement mistakes caught and corrected before recording** (noted because
+the first numbers were wrong):
+- CPU: `ps` reports centiseconds; the first run forgot to divide by the 10 s
+  window and showed "181%" for what is 18%.
+- Mass expiry timing: the first runs started the clock at the *last* deadline,
+  missing most of the deletions, and timed the load by `redis-cli --pipe`
+  exiting — which ours delays by ~1 s (next point). Now the window opens at the
+  first deadline and the load is timed by DBSIZE reaching 1M.
+
+**Found, not fixed — raised with the user:** `redis-cli --pipe` ends with an
+empty line before its final `ECHO`. Real Redis's inline protocol skips empty
+lines; our parser requires every command to start with `*`, so `--pipe` loads
+every key but then reports `ERR Protocol error: expected '*'` and exits 1. Same
+root cause as the inline-command difference found in the phase 1 loose-end
+check.
+
+**Checked:** `mvn clean test` — 421 tests (sweep boundaries incl. deadline ==
+now, DBSIZE counting uncollected keys, the collector clearing 600 of 1,000 keys
+on its own thread); RJ-34's 105-command suite still byte-identical with the
+collector running; DBSIZE session identical to real Redis, including both
+servers' background collectors removing an expired key nobody touched.

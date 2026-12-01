@@ -4,6 +4,7 @@ import com.prabh.redis.command.CommandHandler;
 import com.prabh.redis.command.CommandRegistry;
 import com.prabh.redis.command.connection.EchoCommand;
 import com.prabh.redis.command.connection.PingCommand;
+import com.prabh.redis.command.generic.DbsizeCommand;
 import com.prabh.redis.command.generic.DelCommand;
 import com.prabh.redis.command.generic.ExistsCommand;
 import com.prabh.redis.command.generic.ExpireCommand;
@@ -36,6 +37,7 @@ import com.prabh.redis.net.ByteReader;
 import com.prabh.redis.protocol.ProtocolException;
 import com.prabh.redis.protocol.RespParser;
 import com.prabh.redis.protocol.RespWriter;
+import com.prabh.redis.store.ExpiryCollector;
 import com.prabh.redis.store.Keyspace;
 
 import java.io.BufferedOutputStream;
@@ -61,11 +63,12 @@ public class Server {
     public static void main(String[] args) throws IOException {
         Server server = new Server();
         Keyspace keyspace = new Keyspace();
+        new ExpiryCollector(keyspace).start();
         System.out.println("Listening on port " + server.serverSocket.getLocalPort());
         CommandRegistry commandRegistry = new CommandRegistry(List.of(
                 new PingCommand(), new EchoCommand(),
                 new DelCommand(), new ExistsCommand(), new TypeCommand(),
-                new ExpireCommand(), new TtlCommand(), new PersistCommand(),
+                new ExpireCommand(), new TtlCommand(), new PersistCommand(), new DbsizeCommand(),
                 new GetCommand(), new SetCommand(), new SetexCommand(),
                 new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
                 new LrangeCommand(), new LlenCommand(),

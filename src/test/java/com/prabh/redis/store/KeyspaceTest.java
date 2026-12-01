@@ -110,4 +110,35 @@ class KeyspaceTest {
         timed.set(k, new StringValue("v".getBytes()));
         assertNull(timed.expiry(k));
     }
+
+    // ---- the naive sweep ----
+
+    @Test
+    void sweepRemovesOnlyKeysPastTheirDeadline() {
+        Key dead = new Key("dead".getBytes());
+        Key edge = new Key("edge".getBytes());
+        Key alive = new Key("alive".getBytes());
+        Key forever = new Key("forever".getBytes());
+        for (Key key : new Key[]{dead, edge, alive, forever}) {
+            timed.set(key, new StringValue("v".getBytes()));
+        }
+        timed.setExpiry(dead, now - 1);
+        timed.setExpiry(edge, now);
+        timed.setExpiry(alive, now + 1);
+
+        assertEquals(1, timed.sweepExpired());
+        assertEquals(3, timed.size());
+        assertNull(timed.expiry(dead));
+        // at the deadline exactly is still alive, same as the lazy check
+        assertEquals(now, timed.expiry(edge));
+    }
+
+    @Test
+    void sizeCountsExpiredKeysNobodyHasCleanedUpLikeRedisDbsize() {
+        timed.set(k, new StringValue("v".getBytes()));
+        timed.setExpiry(k, now - 1);
+        assertEquals(1, timed.size());
+        timed.sweepExpired();
+        assertEquals(0, timed.size());
+    }
 }

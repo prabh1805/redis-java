@@ -83,6 +83,26 @@ public class Keyspace {
         return expires.remove(key) != null;
     }
 
+    // like redis's DBSIZE this counts expired keys nothing has cleaned up yet
+    public int size() {
+        return data.size();
+    }
+
+    // the naive collector: walk every key with a TTL and drop the dead ones. O(keys with a TTL)
+    // per call, and the caller holds the lock the whole time. returns how many went
+    public int sweepExpired() {
+        long now = clock.getAsLong();
+        int removed = 0;
+        for (var entry : expires.entrySet()) {
+            if (now > entry.getValue()) {
+                expires.remove(entry.getKey());
+                data.remove(entry.getKey());
+                removed++;
+            }
+        }
+        return removed;
+    }
+
     // lazy expiry: a key past its deadline gets deleted the moment anything looks at it.
     // redis counts a key as expired once now > deadline
     private void expireIfDue(Key key) {

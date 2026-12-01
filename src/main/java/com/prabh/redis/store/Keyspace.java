@@ -3,12 +3,14 @@ package com.prabh.redis.store;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
+import java.util.random.RandomGenerator;
 
 public class Keyspace {
     private final ConcurrentHashMap<Key, Value> data = new ConcurrentHashMap<>();
 
-    // only keys with a TTL live here: key -> deadline in unix ms. keys without one cost nothing
-    private final ConcurrentHashMap<Key, Long> expires = new ConcurrentHashMap<>();
+    // only keys with a TTL live here: key -> deadline in unix ms. keys without one cost nothing.
+    // guarded by the lock below, like everything else a command touches
+    private final ExpiryTable expires = new ExpiryTable();
 
     // swappable so tests can move time instead of sleeping
     private final LongSupplier clock;
@@ -80,7 +82,7 @@ public class Keyspace {
     // true if there was a TTL to remove
     public boolean persist(Key key) {
         expireIfDue(key);
-        return expires.remove(key) != null;
+        return expires.remove(key);
     }
 
     // like redis's DBSIZE this counts expired keys nothing has cleaned up yet
@@ -88,19 +90,25 @@ public class Keyspace {
         return data.size();
     }
 
-    // the naive collector: walk every key with a TTL and drop the dead ones. O(keys with a TTL)
-    // per call, and the caller holds the lock the whole time. returns how many went
-    public int sweepExpired() {
+    public int keysWithTtl() {
+        return expires.size();
+    }
+
+    // one round of redis's active expiry: look at `count` random keys that have a TTL and delete
+    // the ones past their deadline. returns how many went. caller holds the lock
+    public int expireRandomKeys(int count, RandomGenerator random) {
         long now = clock.getAsLong();
-        int removed = 0;
-        for (var entry : expires.entrySet()) {
-            if (now > entry.getValue()) {
-                expires.remove(entry.getKey());
-                data.remove(entry.getKey());
-                removed++;
+        int expired = 0;
+        for (int i = 0; i < count && expires.size() > 0; i++) {
+            int slot = random.nextInt(expires.size());
+            if (now > expires.deadlineAt(slot)) {
+                Key key = expires.keyAt(slot);
+                expires.remove(key);
+                data.remove(key);
+                expired++;
             }
         }
-        return removed;
+        return expired;
     }
 
     // lazy expiry: a key past its deadline gets deleted the moment anything looks at it.

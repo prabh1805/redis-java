@@ -111,26 +111,34 @@ class KeyspaceTest {
         assertNull(timed.expiry(k));
     }
 
-    // ---- the naive sweep ----
+    // ---- active expiry sampling ----
 
     @Test
-    void sweepRemovesOnlyKeysPastTheirDeadline() {
-        Key dead = new Key("dead".getBytes());
-        Key edge = new Key("edge".getBytes());
-        Key alive = new Key("alive".getBytes());
-        Key forever = new Key("forever".getBytes());
-        for (Key key : new Key[]{dead, edge, alive, forever}) {
+    void aSamplingRoundOnlyDeletesKeysPastTheirDeadline() {
+        for (int i = 0; i < 100; i++) {
+            Key key = new Key(("k" + i).getBytes());
             timed.set(key, new StringValue("v".getBytes()));
+            // even ones are dead, odd ones live; one sits exactly on its deadline and must survive
+            timed.setExpiry(key, i % 2 == 0 ? now - 1 : (i == 1 ? now : now + 1000));
         }
-        timed.setExpiry(dead, now - 1);
-        timed.setExpiry(edge, now);
-        timed.setExpiry(alive, now + 1);
+        timed.set(k, new StringValue("no ttl".getBytes()));
 
-        assertEquals(1, timed.sweepExpired());
-        assertEquals(3, timed.size());
-        assertNull(timed.expiry(dead));
-        // at the deadline exactly is still alive, same as the lazy check
-        assertEquals(now, timed.expiry(edge));
+        int removed = 0;
+        java.util.SplittableRandom random = new java.util.SplittableRandom(7);
+        for (int round = 0; round < 200; round++) {
+            removed += timed.expireRandomKeys(20, random);
+        }
+
+        assertEquals(50, removed);
+        assertEquals(50, timed.keysWithTtl());
+        assertEquals(51, timed.size());
+        assertEquals(now, timed.expiry(new Key("k1".getBytes())));
+        assertTrue(timed.exists(k));
+    }
+
+    @Test
+    void samplingAnEmptyTableDoesNothing() {
+        assertEquals(0, timed.expireRandomKeys(20, new java.util.SplittableRandom(1)));
     }
 
     @Test
@@ -138,7 +146,7 @@ class KeyspaceTest {
         timed.set(k, new StringValue("v".getBytes()));
         timed.setExpiry(k, now - 1);
         assertEquals(1, timed.size());
-        timed.sweepExpired();
+        timed.expireRandomKeys(20, new java.util.SplittableRandom(1));
         assertEquals(0, timed.size());
     }
 }

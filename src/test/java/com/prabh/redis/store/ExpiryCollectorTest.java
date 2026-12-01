@@ -2,33 +2,73 @@ package com.prabh.redis.store;
 
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.util.SplittableRandom;
+
+import static org.junit.jupiter.api.Assertions.*;
 
 class ExpiryCollectorTest {
 
-    // the collector runs on its own thread every 100ms, so this one has to wait for real.
-    // the keyspace clock is fixed though, so what counts as expired doesn't move
-    @Test
-    void clearsExpiredKeysNobodyReadsInTheBackground() throws Exception {
-        long now = 1_764_000_000_000L;
-        Keyspace keyspace = new Keyspace(() -> now);
-        for (int i = 0; i < 1000; i++) {
+    private static final long NOW = 1_764_000_000_000L;
+
+    // `dead` keys already expired, `alive` keys good for another minute
+    private static Keyspace keyspaceWith(int dead, int alive) {
+        Keyspace keyspace = new Keyspace(() -> NOW);
+        for (int i = 0; i < dead + alive; i++) {
             Key key = new Key(("k" + i).getBytes());
             keyspace.set(key, new StringValue("v".getBytes()));
-            keyspace.setExpiry(key, i < 600 ? now - 1 : now + 60_000);
+            keyspace.setExpiry(key, i < dead ? NOW - 1 : NOW + 60_000);
         }
+        return keyspace;
+    }
 
+    // the whole point: with nothing due, a cycle looks at one sample of 20 and stops
+    @Test
+    void nothingDueMeansOneSampleAndNothingRemoved() {
+        Keyspace keyspace = keyspaceWith(0, 100_000);
+        ExpiryCollector collector = new ExpiryCollector(keyspace, new SplittableRandom(1));
+        assertEquals(0, collector.runCycle());
+        assertEquals(100_000, keyspace.size());
+    }
+
+    @Test
+    void allDeadKeepsGoingUntilTheyAreGone() {
+        Keyspace keyspace = keyspaceWith(2_000, 0);
+        ExpiryCollector collector = new ExpiryCollector(keyspace, new SplittableRandom(1));
+        assertEquals(2_000, collector.runCycle());
+        assertEquals(0, keyspace.size());
+    }
+
+    // sampling never promises every dead key is gone: it stops once a sample is three-quarters
+    // alive. what it does promise is that dead keys can't pile up past roughly a quarter
+    @Test
+    void aMixLeavesAtMostAboutAQuarterDeadAndNeverTouchesLiveKeys() {
+        Keyspace keyspace = keyspaceWith(6_000, 4_000);
+        ExpiryCollector collector = new ExpiryCollector(keyspace, new SplittableRandom(42));
+        for (int cycle = 0; cycle < 100; cycle++) {
+            collector.runCycle();
+        }
+        int deadLeft = keyspace.size() - 4_000;
+        assertTrue(deadLeft >= 0);
+        double deadShare = deadLeft / (double) keyspace.keysWithTtl();
+        assertTrue(deadShare < 0.30, "dead share " + deadShare);
+        for (int i = 6_000; i < 10_000; i++) {
+            assertTrue(keyspace.exists(new Key(("k" + i).getBytes())));
+        }
+    }
+
+    @Test
+    void runsOnItsOwnThreadTenTimesASecond() throws Exception {
+        Keyspace keyspace = keyspaceWith(1_000, 0);
         ExpiryCollector collector = new ExpiryCollector(keyspace);
         collector.start();
         try {
             long giveUp = System.nanoTime() + 2_000_000_000L;
-            while (keyspace.size() > 400 && System.nanoTime() < giveUp) {
+            while (keyspace.size() > 0 && System.nanoTime() < giveUp) {
                 Thread.sleep(20);
             }
         } finally {
             collector.stop();
         }
-
-        assertEquals(400, keyspace.size());
+        assertEquals(0, keyspace.size());
     }
 }

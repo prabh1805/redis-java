@@ -64,7 +64,14 @@ bytes) is compared on a raw socket, byte for byte.
   over: scanning 1M → 4M TTL keys at 10Hz under the keyspace lock grew sweeps
   from 18 → 58 ms, idle CPU from 17% → 34% of a core and worst client stall
   from 21 → 106 ms — while expiring nothing — against a 0% / 1.5 ms baseline.
-- Test suite: 421 JUnit 5 tests, all green (as of RJ-35).
+- Replaced it with Redis's adaptive active-expiry sampling (20 random keys,
+  repeat while >25% expired, 25 ms budget) over an O(1)-random-pick expiry
+  table: at 1M–4M TTL keys idle CPU fell from 17–33% to 0% and worst client
+  stall from 26–84 ms to 3–4 ms, with GET throughput back at baseline.
+  Benchmarked side by side against the naive build and real Redis, including
+  where ours still trails Redis and why (per-key cost; Redis's fast expire
+  cycles).
+- Test suite: 428 JUnit 5 tests, all green (as of RJ-36, phase 3 complete).
 
 ---
 
@@ -679,3 +686,118 @@ now, DBSIZE counting uncollected keys, the collector clearing 600 of 1,000 keys
 on its own thread); RJ-34's 105-command suite still byte-identical with the
 collector running; DBSIZE session identical to real Redis, including both
 servers' background collectors removing an expired key nobody touched.
+
+### RJ-36 — active expiry sampling, before/after
+
+*2026-12-01*
+
+**Algorithm** — Redis's `activeExpireCycle`, the slow 10 Hz cycle:
+
+1. pick 20 random keys that have a TTL, delete the expired ones;
+2. if more than a quarter of the sample was expired, go again;
+3. stop on a mostly-alive sample, or after a 25 ms budget (Redis's 25% of the
+   tick), checked every 16 rounds like Redis.
+
+Cost now follows how many keys are *dying*, not how many have a TTL: with
+nothing due, a cycle is one sample of 20.
+
+**O(1) random picks.** A hash map can't hand back a random entry, so the expiry
+table became `ExpiryTable`: `HashMap<Key, slot>` plus parallel arrays of keys and
+deadlines. Random pick = random index; remove = move the last entry into the
+hole and fix its slot; the arrays shrink when they're a quarter full, so a big
+expired wave gives its memory back. Not thread-safe by design — everything that
+touches it holds the keyspace lock. Tested against a plain `HashMap` over 50,000
+random puts/removes, checking every slot afterwards.
+
+**Before / after** — same machine, same session; "naive" is the RJ-35 commit
+built in a separate worktree:
+
+| Keys with a 1h TTL (none due) | naive 1M | **active 1M** | naive 4M | **active 4M** |
+|---|---|---|---|---|
+| Idle CPU, one core | 17% | **0%** | 33% | **0%** |
+| Worst client stall (`--latency`) | 26 ms | **3.1 ms** | 84 ms | **4.0 ms** |
+| Avg PING latency | 1.8 ms | **0.34 ms** | 7.1 ms | **0.35 ms** |
+| GET throughput | 127k/s | **138k/s** | 95k/s | **135k/s** |
+
+(Baseline with no TTLs at all: 0% CPU, 1.5 ms worst stall, 141k GET/s — the
+active collector is back at baseline.)
+
+**Mass expiry** (1M keys, same TTL, deadlines spread over the ~1.4 s load):
+
+| | naive | active | real Redis 8.10.3 |
+|---|---|---|---|
+| All gone, relative to the last deadline | +0.03–0.07 s | +1.96–3.0 s | +0.94–1.06 s |
+| Client p99 while expiring | 18–21 ms | 8–24 ms | 15–16 ms |
+| Worst client stall | 27–35 ms | 26–43 ms | 27–29 ms |
+
+Sampling trades prompt reclaim for never scanning live keys, the same trade
+Redis makes — but ours reclaims about 2× slower than Redis.
+
+**Continuous churn** — 50 clients writing unique keys with a 1 s TTL at
+~140k/s for 25 s, DBSIZE sampled each second (about 140k keys are alive at any
+moment):
+
+| DBSIZE, last 15 s | min | max |
+|---|---|---|
+| naive | 140k | 167k |
+| real Redis | 161k | 172k |
+| **active (ours, 25% rule)** | 241k–251k | 395k–397k |
+| active, 10% rule (experiment) | 157k–169k | 268k–286k |
+
+Flat, so no unbounded growth — but ours carries about 1.5–2.5× the live set
+in not-yet-collected keys, where Redis carries ~15%.
+
+**Why ours trails Redis — investigated, not guessed:**
+
+- *The stop rule under sustained load.* A cycle ends on the first sample with
+  ≤ 5 of 20 dead. At 60% dead that's a 0.16% chance per sample, but a cycle
+  takes hundreds of samples, so cycles end early (avg 6 ms of a 25 ms budget,
+  almost never budget-limited). Modern Redis stops below **10%** dead (its
+  `active-expire-effort` default), not 25%; testing a 10% build cut churn
+  garbage by about a third. The 25% here is the design doc's number, kept as
+  specified.
+- *Fast cycles.* When its estimate of dead keys is above the threshold, Redis
+  also runs 1 ms "fast" cycles between event-loop iterations (as often as
+  every 2 ms). Under churn that's far more collection than 10 Hz. Ours has only
+  the slow cycle.
+- *Per-key cost.* At 30% dead, a single cycle in isolation removes only 5–25
+  keys; at 70% dead it removes up to ~50k in 25 ms. Each sample is a random hop
+  into million-entry arrays plus three hash lookups on Java objects; Redis walks
+  its table with a cursor in C. (Measured with a standalone harness timing
+  `runCycle()` on 1M keys.)
+
+**Open — one unexplained stall.** In 1 of 12 active mass-expiry runs the server
+answered nothing for ~90 s. The collector's own log for that run shows it
+working normally throughout (longest cycle 224 ms), so it wasn't holding the
+lock. Not reproduced in 11 further runs, including the exact preceding
+sequence, with a watchdog ready to take a thread dump. The machine was swapping
+heavily at the time (3.9 GB of 5 GB swap in use, 8 GB RAM), which is the leading
+suspect but unproven.
+
+**Tests:** the cycle is runnable directly (`runCycle()`) with a seeded random, so
+its rules are checked deterministically: nothing due → one sample, nothing
+removed (100k keys); all dead → everything removed in one cycle; 60% dead mixed
+with live keys → after 100 cycles under 30% dead remain and no live key is
+touched. Plus the collector clearing keys on its own thread, and a sampling
+round never deleting a key that is exactly at its deadline.
+
+**Checked:** `mvn clean test` — 428 tests; RJ-34's 105-command suite still
+byte-identical; RJ-35's DBSIZE session and phase 2 sessions identical, all with
+the active collector running.
+
+---
+
+## Phase 3 summary
+
+Expiry works like Redis from the outside — 105 commands byte-identical with
+real time passing — and the collector went from a full scan whose cost grew
+with every TTL key (17–33% CPU, stalls up to 106 ms, doing nothing useful) to
+sampling that costs nothing when nothing is dying. Commands added: `EXPIRE`
+`TTL` `PERSIST` `SETEX` `DBSIZE` (31 in total).
+
+Open items, for the user to decide on:
+1. Reclaim speed vs Redis — 10% stop rule and/or Redis-style fast cycles.
+2. The one unexplained 90 s stall.
+3. `redis-cli --pipe` exits 1 because our parser rejects its trailing empty line
+   (inline protocol), found in RJ-35.
+4. `EXPIRE` `NX XX GT LT` not implemented (syntax error).

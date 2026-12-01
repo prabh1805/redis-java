@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1 and 2 done. Phase 3 in progress — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1–3 done. Phase 4 next — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -140,11 +140,16 @@ cases, 374 JUnit tests green. Details in [WORKLOG.md](WORKLOG.md).
       Pulled forward into RJ-34: expired keys have to be invisible from day one
 - [x] Naive full scan **first**, deliberately (RJ-35)
 - [x] Measure it with a million keys, watch it fall over (RJ-35) — numbers in WORKLOG
-- [ ] Replace the scan with active sampling at 10Hz; before/after numbers (RJ-36)
+- [x] Replace the scan with active sampling at 10Hz; before/after numbers (RJ-36)
 
 **Done when:** a million keys with TTLs are collected steadily, with no CPU
 spike and no unbounded memory growth. The before/after numbers from the naive
 version are worth keeping.
+
+✅ 2026-12-01: with 1M–4M keys carrying TTLs, idle CPU 0% (naive: 17–33%) and
+worst client stall 3–4 ms (naive: 26–84 ms); under continuous churn the
+key count stays flat. Open: reclaim is ~2× slower than real Redis, and one
+unexplained 90 s stall in 12 runs — see [WORKLOG.md](WORKLOG.md).
 
 ---
 

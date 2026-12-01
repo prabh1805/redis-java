@@ -10,6 +10,9 @@ public class RespWriter {
 
     private final OutputStream out;
 
+    // how many error replies went out - lets the handler tell whether a write actually happened
+    private long errors;
+
     public RespWriter(OutputStream out) {
         this.out = out;
     }
@@ -27,6 +30,7 @@ public class RespWriter {
 
     // for errors that echo client bytes back - caller strips CR/LF first
     public void writeError(byte[] msg) throws IOException {
+        errors++;
         out.write('-');
         out.write(msg);
         out.write(CRLF);
@@ -64,6 +68,10 @@ public class RespWriter {
     public void writeInteger(long num) throws IOException{
         String res = ":" + num + "\r\n";
         out.write(res.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public long errorsWritten() {
+        return errors;
     }
 
     public void flush() throws IOException {

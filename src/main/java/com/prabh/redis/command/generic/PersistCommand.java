@@ -21,6 +21,11 @@ public class PersistCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         writer.writeInteger(keyspace.persist(new Key(args.get(1))) ? 1 : 0);
     }

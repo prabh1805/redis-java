@@ -7,7 +7,10 @@ import com.prabh.redis.store.Keyspace;
 import com.prabh.redis.store.StringValue;
 import com.prabh.redis.util.Numbers;
 
+import com.prabh.redis.command.generic.PexpireatCommand;
+
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 
 public class SetexCommand implements Command {
@@ -22,6 +25,11 @@ public class SetexCommand implements Command {
     @Override
     public int arity() {
         return 4;
+    }
+
+    @Override
+    public boolean isWrite() {
+        return true;
     }
 
     @Override
@@ -48,5 +56,14 @@ public class SetexCommand implements Command {
         keyspace.set(key, new StringValue(args.get(3)));
         keyspace.setExpiry(key, deadline);
         writer.writeSimpleString("OK");
+    }
+
+    // SET + PEXPIREAT with the real deadline, so the replayed key dies when this one would have
+    @Override
+    public List<List<byte[]>> toLog(List<byte[]> args, Keyspace keyspace) {
+        List<List<byte[]>> log = new ArrayList<>();
+        log.add(List.of("SET".getBytes(), args.get(1), args.get(3)));
+        log.addAll(PexpireatCommand.logExpiry(args.get(1), keyspace));
+        return log;
     }
 }

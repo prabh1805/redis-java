@@ -22,6 +22,11 @@ public class SetCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         if (args.size() == 3) {
             Key key = new Key(args.get(1));

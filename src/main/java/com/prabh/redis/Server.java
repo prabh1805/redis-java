@@ -12,6 +12,7 @@ import com.prabh.redis.command.generic.ExistsCommand;
 import com.prabh.redis.command.generic.ExpireCommand;
 import com.prabh.redis.command.generic.KeysCommand;
 import com.prabh.redis.command.generic.PersistCommand;
+import com.prabh.redis.command.generic.PexpireatCommand;
 import com.prabh.redis.command.generic.ScanCommand;
 import com.prabh.redis.command.generic.TtlCommand;
 import com.prabh.redis.command.generic.TypeCommand;
@@ -38,6 +39,8 @@ import com.prabh.redis.command.zset.ZrangebyscoreCommand;
 import com.prabh.redis.command.zset.ZremCommand;
 import com.prabh.redis.command.zset.ZscoreCommand;
 import com.prabh.redis.net.ByteReader;
+import com.prabh.redis.persistence.Aof;
+import com.prabh.redis.persistence.AofLoader;
 import com.prabh.redis.protocol.ProtocolException;
 import com.prabh.redis.protocol.RespParser;
 import com.prabh.redis.protocol.RespWriter;
@@ -52,15 +55,14 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.List;
 
 public class Server {
-    private static final int ADMIN_PORT = 8080;
-
     ServerSocket serverSocket;
 
-    public Server() throws IOException {
-        serverSocket = new ServerSocket(6379);
+    public Server(int port) throws IOException {
+        serverSocket = new ServerSocket(port);
     }
 
     public Socket acceptClient() throws IOException {
@@ -68,19 +70,13 @@ public class Server {
     }
 
     public static void main(String[] args) throws IOException {
-        Server server = new Server();
+        Config config = Config.parse(args);
+        Server server = new Server(config.port());
         Keyspace keyspace = new Keyspace();
-        new ExpiryCollector(keyspace).start();
-        Stats stats = new Stats();
-        stats.start();
-        AdminServer admin = new AdminServer(ADMIN_PORT, keyspace, stats);
-        admin.start();
-        System.out.println("Listening on port " + server.serverSocket.getLocalPort()
-                + ", dashboard on http://localhost:" + admin.port());
         CommandRegistry commandRegistry = new CommandRegistry(List.of(
                 new PingCommand(), new EchoCommand(),
                 new DelCommand(), new ExistsCommand(), new TypeCommand(),
-                new ExpireCommand(), new TtlCommand(), new PersistCommand(), new DbsizeCommand(),
+                new ExpireCommand(), new TtlCommand(), new PersistCommand(), new PexpireatCommand(), new DbsizeCommand(),
                 new ScanCommand(), new KeysCommand(),
                 new GetCommand(), new SetCommand(), new SetexCommand(),
                 new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
@@ -90,6 +86,26 @@ public class Server {
                 new ZaddCommand(), new ZscoreCommand(), new ZrangeCommand(), new ZrangebyscoreCommand(),
                 new ZremCommand()
         ));
+
+        Aof aof = null;
+        if (config.appendOnly()) {
+            Path aofPath = config.dir().resolve("appendonly.aof");
+            long start = System.nanoTime();
+            // replay without logging: these commands are already in the file
+            CommandHandler replay = new CommandHandler(new RespWriter(OutputStream.nullOutputStream()), keyspace, commandRegistry);
+            long commands = AofLoader.load(aofPath, replay);
+            System.out.printf("aof: replayed %d commands in %d ms, %d keys%n", commands,
+                    (System.nanoTime() - start) / 1_000_000, keyspace.size());
+            aof = new Aof(aofPath, config.fsync());
+        }
+        Aof appendOnly = aof;
+        new ExpiryCollector(keyspace).start();
+        Stats stats = new Stats();
+        stats.start();
+        AdminServer admin = new AdminServer(config.adminPort(), keyspace, stats);
+        admin.start();
+        System.out.println("Listening on port " + server.serverSocket.getLocalPort()
+                + ", dashboard on http://localhost:" + admin.port());
         while(true){
             Socket clientSocket = server.acceptClient();
 
@@ -101,7 +117,7 @@ public class Server {
                     ByteReader reader = new ByteReader(clientSocket.getInputStream());
                     RespParser parser = new RespParser(reader);
                     RespWriter respWriter = new RespWriter(out);
-                    CommandHandler handler = new CommandHandler(respWriter, keyspace, commandRegistry, stats);
+                    CommandHandler handler = new CommandHandler(respWriter, keyspace, commandRegistry, stats, appendOnly);
 
                     try {
                         while (true) {

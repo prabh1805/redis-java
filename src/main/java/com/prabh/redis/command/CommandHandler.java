@@ -1,6 +1,7 @@
 package com.prabh.redis.command;
 
 import com.prabh.redis.admin.Stats;
+import com.prabh.redis.persistence.Aof;
 import com.prabh.redis.protocol.RespWriter;
 import com.prabh.redis.store.Keyspace;
 import com.prabh.redis.store.WrongTypeException;
@@ -20,16 +21,25 @@ public class CommandHandler {
     private final Keyspace keyspace;
     private final CommandRegistry registry;
     private final Stats stats;
+    // null when appendonly is off, and while the AOF itself is being replayed
+    private final Aof aof;
+    // where this client's last write sits in the AOF; the reply waits until it's written out
+    private long aofPosition = -1;
 
     public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry) {
-        this(respWriter, keyspace, registry, new Stats());
+        this(respWriter, keyspace, registry, new Stats(), null);
     }
 
     public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry, Stats stats) {
+        this(respWriter, keyspace, registry, stats, null);
+    }
+
+    public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry, Stats stats, Aof aof) {
         this.respWriter = respWriter;
         this.keyspace = keyspace;
         this.registry = registry;
         this.stats = stats;
+        this.aof = aof;
     }
 
     public void handle(List<byte[]> command) throws IOException {
@@ -43,6 +53,11 @@ public class CommandHandler {
             respWriter.writeError(unknownCommandError(command));
         } else if (arityMatches(command.size(), cmd.arity())) {
             execute(cmd, command);
+            if (aofPosition >= 0) {
+                // outside the keyspace lock: other clients keep going while this one waits for the disk
+                aof.waitFor(aofPosition);
+                aofPosition = -1;
+            }
         } else {
             respWriter.writeError("ERR wrong number of arguments for '" + name + "' command");
         }
@@ -52,7 +67,12 @@ public class CommandHandler {
     private void execute(Command cmd, List<byte[]> command) throws IOException {
         keyspace.lock().lock();
         try {
+            long errorsBefore = respWriter.errorsWritten();
             cmd.execute(command, keyspace, respWriter);
+            // only writes that went through - a command that answered with an error changed nothing
+            if (aof != null && cmd.isWrite() && respWriter.errorsWritten() == errorsBefore) {
+                aofPosition = aof.append(cmd.toLog(command, keyspace));
+            }
         } catch (WrongTypeException e) {
             respWriter.writeError(e.getMessage());
         } finally {

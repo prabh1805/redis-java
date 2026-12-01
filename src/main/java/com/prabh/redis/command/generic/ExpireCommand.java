@@ -29,6 +29,11 @@ public class ExpireCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         // options come first in redis, even before the seconds are read
         boolean sawOption = false;
@@ -72,6 +77,12 @@ public class ExpireCommand implements Command {
         }
         keyspace.setExpiry(key, deadline);
         writer.writeInteger(1);
+    }
+
+    // logged as PEXPIREAT with the deadline it really set, or DEL if it removed the key
+    @Override
+    public List<List<byte[]>> toLog(List<byte[]> args, Keyspace keyspace) {
+        return PexpireatCommand.logExpiry(args.get(1), keyspace);
     }
 
     private static byte[] unsupportedOption(byte[] option) {

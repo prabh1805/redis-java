@@ -23,6 +23,11 @@ public class RpushCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         Key key = new Key(args.get(1));
         ListValue list = keyspace.get(key, Type.LIST) instanceof ListValue existing ? existing : new ListValue();

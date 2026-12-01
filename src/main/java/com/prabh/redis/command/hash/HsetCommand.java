@@ -23,6 +23,11 @@ public class HsetCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         // fields and values come in pairs - a dangling field is an arity error in redis
         if (args.size() % 2 != 0) {

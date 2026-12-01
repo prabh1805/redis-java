@@ -23,6 +23,11 @@ public class SaddCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         Key key = new Key(args.get(1));
         SetValue set = keyspace.get(key, Type.SET) instanceof SetValue existing ? existing : new SetValue();

@@ -85,7 +85,13 @@ bytes) is compared on a raw socket, byte for byte.
   `HttpServer` (each open page parks a virtual thread on a lock condition),
   hand-drawn SVG charts with hover tooltips, a SCAN-based key browser and a
   binary-safe value inspector.
-- Test suite: 497 JUnit 5 tests, all green (as of RJ-40).
+- Built an append-only file with Redis's three fsync policies and found, by
+  benchmarking against Redis, that per-command fsync under the lock gave 365
+  SET/s with `always` vs Redis's 7,168; implemented group commit (one write +
+  fsync per batch, outside the lock) → 8,600–9,100 SET/s, and `no`/`everysec`
+  up from 72–80k to 102–114k. 0 acknowledged writes lost across 9 `kill -9`
+  runs under load; relative TTLs logged as absolute times so replays are exact.
+- Test suite: 516 JUnit 5 tests, all green (as of RJ-41).
 
 ---
 
@@ -1022,6 +1028,90 @@ A read-only window onto the server that never holds it up: counters instead of
 walks, a SCAN cursor with bounded steps instead of KEYS, capped value previews,
 no HTTP writes under the lock, and a live page fed by server-sent events.
 Commands added: `SCAN` `KEYS` (33 in total).
+
+---
+
+## Phase 5 — persistence
+
+### RJ-41 — the AOF: three fsync policies, replay, and group commit
+
+*2026-12-01*
+
+**What goes in.** Every command declares `isWrite()`; after a write runs without
+an error reply (and without WRONGTYPE), `toLog()` says what to append, in RESP.
+Most commands log themselves as sent. Commands with *relative* time log
+*absolute* time, read back from the keyspace after they ran: `EXPIRE` →
+`PEXPIREAT key <ms>` (or `DEL key` if it deleted), `SETEX` →
+`SET` + `PEXPIREAT`. Replaying next week then doesn't hand every key a fresh
+TTL. `PEXPIREAT` was added as a command (arity -3; any 64-bit time; checked
+against real Redis). All our writes validate before changing anything, so "no
+error reply" reliably means "it happened". Reads are never logged.
+
+**Replay on startup** goes through the normal command path with logging off.
+A file that stops mid-command (process died mid-write) is cut back to the last
+whole command with a message, like Redis's `aof-load-truncated`; any other
+damage refuses to start. `ByteReader` now counts consumed bytes to know where
+the last whole command ended.
+
+**Configuration**, Redis-style flags: `--appendonly yes --appendfsync
+always|everysec|no --dir <path>`, plus `--port` and `--admin-port`.
+
+**First measurement, and why it was bad.** The first version wrote (and for
+`always`, fsynced) each command while holding the keyspace lock:
+
+| SET, 50 clients | ours (per command) | real Redis 8.10.3 |
+|---|---|---|
+| AOF off | 134k ops/s | 163k |
+| `no` | 72k | 136k |
+| `everysec` | 80k | 142k |
+| `always` | **365** | **7,168** |
+
+Redis's event loop gives it *group commit* for free: it runs every ready
+client's command, writes the AOF buffer once, fsyncs once, then replies to all
+of them. Ours made 50 clients queue for 50 separate ~2.7 ms fsyncs — and did it
+holding the lock, so even reads waited.
+
+**Group commit.** `Aof.append()` only copies the command into a buffer (under
+the keyspace lock, so order is the order commands ran) and returns a position.
+After the keyspace lock is released, the client calls `waitFor(position)`
+before its reply goes out. Whoever gets there first writes everything buffered
+so far in one `write()` (+ one fsync for `always`) and everyone it covered goes
+free together. The disk is never touched under the keyspace lock.
+
+| SET, 50 clients (2 runs) | before | **group commit** | real Redis |
+|---|---|---|---|
+| AOF off | 134k | 126–137k | 163k |
+| `no` | 72k | **102–106k** | 136k |
+| `everysec` | 80k | **103–114k** | 142k |
+| `always` | 365 | **8,595–9,079** | 7,168 |
+
+One difference from Redis, stated plainly: Redis sends *every* reply after the
+fsync, including reads; ours holds back only the writer's reply, so another
+client can read a value that a power cut could still take away. Writers never
+get an acknowledgement for something not yet durable.
+
+**`kill -9` under sustained writes** (4 clients, killed after 2 s, restarted on
+the same AOF, every acknowledged key checked):
+
+| policy | runs | acknowledged writes lost |
+|---|---|---|
+| `always` | 3 (≈1,500 writes each) | 0 |
+| `everysec` | 3 (≈130,000 each) | 0 |
+| `no` | 3 (≈130,000 each) | 0 |
+
+DBSIZE was sometimes 1–3 *above* the acknowledged count: writes that reached
+the log but whose replies were cut off by the kill — allowed. The limit of the
+test: `kill -9` kills the process, not the machine, and every acknowledged
+write was already in the OS. The policies only differ when the OS goes down
+(power, kernel panic) — `always` loses nothing, `everysec` up to ~1 s, `no`
+whatever the page cache held — which can't be simulated on a laptop. Replaying
+130k commands took 82 ms.
+
+**Checked:** `mvn clean test` — 516 tests (log contents byte for byte; reads
+and failed writes not logged; absolute TTLs; replay reproduces all five types
+and expires TTLs at the right moment; truncated tail cut back; corrupt file
+refused; binary values; exact positions; 16 concurrent clients under `always`
+all in a file that replays to 800 keys).
 
 ---
 

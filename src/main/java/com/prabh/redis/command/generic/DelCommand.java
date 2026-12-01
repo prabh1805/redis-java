@@ -21,6 +21,11 @@ public class DelCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         int deleted = 0;
         for (int i = 1; i < args.size(); i++) {

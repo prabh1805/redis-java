@@ -25,6 +25,11 @@ public class RpopCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         // arity is -2 but only one optional count is allowed
         if (args.size() > 3) {

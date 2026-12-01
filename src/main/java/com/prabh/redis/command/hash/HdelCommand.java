@@ -23,6 +23,11 @@ public class HdelCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         Key key = new Key(args.get(1));
         if (!(keyspace.get(key, Type.HASH) instanceof HashValue hash)) {

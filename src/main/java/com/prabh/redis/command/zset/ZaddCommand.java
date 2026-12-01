@@ -27,6 +27,11 @@ public class ZaddCommand implements Command {
     }
 
     @Override
+    public boolean isWrite() {
+        return true;
+    }
+
+    @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         for (String flag : UNSUPPORTED_FLAGS) {
             if (ZsetReplies.is(args.get(2), flag)) {

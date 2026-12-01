@@ -194,15 +194,16 @@ a browser from the session.
 - The durability/throughput tradeoff, which the fsync policies make concrete
 - `fork()` and copy-on-write — what Redis does, and why Java can't
 
-**Build**
+**Build** (tickets RJ-41..43)
 
-- AOF: append write commands in RESP format
-- fsync policies: `always`, `everysec`, `no` — all three, benchmarked
-- Replay on startup
-- AOF rewrite: compact to the minimal command set, buffering writes during the
-  rewrite
-- Snapshots: stop-the-world first, measure the pause, then decide whether a
-  copy-on-write approach is worth building
+- [x] AOF: append write commands in RESP format (RJ-41)
+- [x] fsync policies: `always`, `everysec`, `no` — all three, benchmarked (RJ-41),
+      with group commit
+- [x] Replay on startup (RJ-41)
+- [ ] AOF rewrite: compact to the minimal command set, buffering writes during the
+      rewrite (RJ-42)
+- [ ] Snapshots: stop-the-world first, measure the pause, then decide whether a
+      copy-on-write approach is worth building (RJ-43)
 
 **Done when:** `kill -9` during sustained writes loses no more than each policy
 permits, and there's a table of ops/sec per fsync policy.

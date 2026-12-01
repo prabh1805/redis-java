@@ -32,15 +32,19 @@ public class ByteReader {
         return consumed;
     }
 
-    public byte[] readN(int n) throws IOException{
-        byte[] result = new byte[n];
-        for(int i = 0; i < n; i++) {
-            int b = read();
-            if(b == -1) {
-                throw new IOException("Client disconnected");
+    // whatever is available, up to dst.length, blocking only if nothing is buffered. -1 at the end
+    public int readSome(byte[] dst) throws IOException {
+        if (position >= filled) {
+            filled = source.read(tray);
+            position = 0;
+            if (filled == -1) {
+                return -1;
             }
-            result[i] = (byte) b;
         }
-        return result;
+        int n = Math.min(dst.length, filled - position);
+        System.arraycopy(tray, position, dst, 0, n);
+        position += n;
+        consumed += n;
+        return n;
     }
 }

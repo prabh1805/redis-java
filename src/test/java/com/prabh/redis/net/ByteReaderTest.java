@@ -38,36 +38,22 @@ class ByteReaderTest {
     }
 
     @Test
-    void readNReturnsExactlyNBytes() throws Exception {
-        ByteReader reader = readerFor((byte) 1, (byte) 2, (byte) 3, (byte) 4);
-
-        assertArrayEquals(new byte[]{1, 2, 3}, reader.readN(3));
-        assertEquals(4, reader.read());
+    void readSomeHandsBackWhatIsBufferedUpToTheArraySize() throws Exception {
+        ByteReader reader = readerFor(new byte[]{1, 2, 3, 4, 5});
+        byte[] dst = new byte[3];
+        assertEquals(3, reader.readSome(dst));
+        assertArrayEquals(new byte[]{1, 2, 3}, dst);
+        assertEquals(2, reader.readSome(dst));
+        assertEquals(4, dst[0]);
+        assertEquals(-1, reader.readSome(dst));
+        assertEquals(5, reader.consumed());
     }
 
     @Test
-    void readNReturnsBytesAcrossATrayRefill() throws Exception {
-        byte[] input = new byte[TRAY_SIZE + 100];
-        for (int i = 0; i < input.length; i++) {
-            input[i] = (byte) (i % 251);
-        }
-
-        assertArrayEquals(input, readerFor(input).readN(input.length));
-    }
-
-    @Test
-    void readNOfZeroReturnsAnEmptyArray() throws Exception {
-        ByteReader reader = readerFor((byte) 7);
-
-        assertArrayEquals(new byte[0], reader.readN(0));
-        assertEquals(7, reader.read());
-    }
-
-    @Test
-    void readNThrowsWhenTheStreamEndsEarly() {
-        ByteReader reader = readerFor((byte) 1, (byte) 2);
-
-        assertThrows(IOException.class, () -> reader.readN(3));
+    void readSomeKeeps0xFFAsAByte() throws Exception {
+        byte[] dst = new byte[4];
+        assertEquals(1, readerFor(new byte[]{(byte) 0xFF}).readSome(dst));
+        assertEquals((byte) 0xFF, dst[0]);
     }
 
     @Test

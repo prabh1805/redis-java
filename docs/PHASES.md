@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1–5 done. Phase 6 next — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1–5 done. Phase 6 in progress — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -226,11 +226,12 @@ to ~9k SET/s. Rewrite and snapshot pauses measured (no fork in Java).
 - Non-blocking I/O, partial reads, and buffering across reads
 - Where lock contention actually costs under the virtual-thread model
 
-**Build**
+**Build** (tickets RJ-44..46)
 
-- Single-threaded NIO event loop as an alternative to virtual threads
-- A switch to run either
-- Same `redis-benchmark` against both, at 1 / 10 / 50 / 200 / 1000 connections
+- [x] Incremental RESP decoder shared by both models — also fixes RJ-29 (RJ-44)
+- [ ] Single-threaded NIO event loop as an alternative to virtual threads (RJ-45)
+- [ ] A switch to run either (RJ-45)
+- [ ] Same `redis-benchmark` against both, at 1 / 10 / 50 / 200 / 1000 connections (RJ-46)
 
 **Done when:** there's a table of ops/sec and p99 for both models at several
 connection counts, and an explanation of where the crossover is and why.

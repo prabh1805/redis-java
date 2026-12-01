@@ -47,7 +47,7 @@ public final class AofLoader {
                     return commands;
                 }
                 handler.handle(command);
-                lastGood = reader.consumed();
+                lastGood = parser.completedBytes();
                 commands++;
             }
         }

@@ -97,7 +97,11 @@ bytes) is compared on a raw socket, byte for byte.
 - Designed a checksummed binary snapshot format (exact doubles, binary-safe,
   atomic temp-file-and-rename writes) with SAVE/BGSAVE and startup loading;
   1M keys → 32 MB, loaded in 222 ms.
-- Test suite: 530 JUnit 5 tests, all green (as of RJ-43, phase 5 complete).
+- Rewrote the protocol parser as an incremental push decoder shared by the
+  blocking and non-blocking servers; fixed a memory-exhaustion bug (a 16 MB bulk
+  header reserved 16 MB before any data arrived): 300 such clients now hold
+  20 MB of heap instead of 4.8 GB.
+- Test suite: 534 JUnit 5 tests, all green (as of RJ-44).
 
 ---
 
@@ -1234,6 +1238,48 @@ SET/s, ahead of real Redis's 7,168 on this machine; and **the price of no
 `fork()`** is a stop-the-world freeze — 128–131 ms per million keys for a
 snapshot, 241–250 ms for an AOF rewrite — where Redis pays 2–5 ms. Commands
 added: `PEXPIREAT` `BGREWRITEAOF` `SAVE` `BGSAVE` (37 in total).
+
+---
+
+## Phase 6 — the concurrency experiment
+
+### RJ-44 — incremental RESP decoder (and RJ-29)
+
+*2026-12-01*
+
+**Why.** A non-blocking server gets bytes in whatever pieces the network
+delivers, so it can't *pull* bytes the way the blocking parser did. The parser
+is now push-style: `RespDecoder.feed(bytes)` and `next()`, which returns a whole
+request or `null` for "need more". It's a state machine over the unconsumed
+input (start → count line → `$` → length line → bulk data → CR → LF, plus the
+inline path), with exactly the old rules and error texts.
+
+**One implementation for both models.** `RespParser` (blocking) is now a loop:
+read whatever the socket has (`ByteReader.readSome`), feed it, take requests
+out. So every existing parser test — partial reads, 0xFF bytes, every framing
+error, mid-command EOF — now exercises the decoder, and the event loop (RJ-45)
+gets the same behaviour for free. The AOF loader takes its truncation point from
+the decoder's `completedBytes()`.
+
+**RJ-29 closed** (parked under phase 8 since October). `ByteReader.readN`
+allocated the full declared length the moment a bulk header arrived, so idle
+clients sending `*1\r\n$16777216\r\n` could exhaust the heap (~171 clients did
+it in the original report). Bulk data now goes into a buffer that starts at
+≤ 1 KB and doubles as bytes actually arrive, never beyond the declared length.
+`readN` is gone.
+
+| 300 clients each sending only a 16 MB bulk header | before | now |
+|---|---|---|
+| heap | would need ~4,800 MB → `OutOfMemoryError` | **20 MB** |
+| server | dropped connections | still answering `PING` |
+
+**Checked:** `mvn clean test` — 534 tests: all the old parser tests through the
+new decoder; 500 random splits of a mixed pipeline (bulk, inline, blank, `*0`,
+empty bulk, quoted inline) decode identically to feeding it whole; half a
+request is not "idle"; a 3 MB bulk fed in 64 KB pieces arrives intact; the
+RJ-29 header-only case holds ≤ 1 KB. Live: the RJ-29 reproduction above; 28/29
+protocol cases byte-identical to Redis (the 29th is the deliberate strict
+framing); phase 2/3 sessions and the sorted-set and expiry raw suites unchanged.
 
 ---
 

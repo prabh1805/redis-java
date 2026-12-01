@@ -52,18 +52,26 @@ the point.
 **Loose ends** (found in review after the build list was done — not part of the
 original plan)
 
-- [ ] A value containing byte `0xFF` drops the connection: `ByteReader.read()`
+- [x] A value containing byte `0xFF` drops the connection: `ByteReader.read()`
       returns the signed byte, so `0xFF` comes back as `-1` and looks like
       end-of-stream. Breaks binary safety
-- [ ] An empty command (`*0`) throws `IndexOutOfBoundsException` and kills the
+- [x] An empty command (`*0`) throws `IndexOutOfBoundsException` and kills the
       client's thread without a reply
-- [ ] `DEL` / `EXISTS` take one key only; real Redis accepts many and returns a count
-- [ ] Client disconnect logs a `Protocol error: expected '*'` stack trace —
+- [x] `DEL` / `EXISTS` take one key only; real Redis accepts many and returns a count
+- [x] Client disconnect logs a `Protocol error: expected '*'` stack trace —
       treat end-of-stream as a clean close
-- [ ] Parser doesn't reject malformed input (non-digit lengths, negative counts)
-- [ ] `Key` keeps the caller's array instead of copying it
-- [ ] Remove the per-command debug `println` in `Server`
-- [ ] No tests yet
+- [x] Parser doesn't reject malformed input (non-digit lengths, negative counts)
+- [ ] `Key` keeps the caller's array instead of copying it — still open. Harmless
+      today because the parser allocates a fresh array per argument and nothing
+      mutates them, but `Key.bytes()` (added in phase 2) hands that same array out
+- [x] Remove the per-command debug `println` in `Server`
+- [x] No tests yet
+
+Verified 2026-12-01 (code, tests, and live against real Redis 8.10.3): fixed in
+`005c791` (0xFF), `6a979af` (`*0`), `4e1b7ce` / RJ-16 (multi-key DEL/EXISTS),
+`f79528a` + `28a9963` (clean disconnects, no stack trace in the log), RJ-17
+`1ce4374` / `d106b5d` (parser validation), `c45f345` (debug output), RJ-20
+`28a9963` (tests).
 
 **Decide early:** keys as `byte[]`, not `String`. Redis keys are binary-safe and
 retrofitting this later means touching everything. A wrapper class with proper

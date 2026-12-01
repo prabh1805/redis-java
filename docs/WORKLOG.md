@@ -53,7 +53,10 @@ bytes) is compared on a raw socket, byte for byte.
   formatting to Java: 347-command differential run against Redis byte-identical
   apart from two documented cases; score text identical for 99.85% of 10,000
   random doubles (every difference round-trips to the same double).
-- Test suite: 383 JUnit 5 tests, all green (as of RJ-25).
+- Type safety across 25 commands with the WRONGTYPE check written exactly once;
+  an 80-combination matrix test (every type-specific command × every other
+  type) plus a byte-level diff of all 80 against Redis.
+- Test suite: 390 JUnit 5 tests, all green (as of RJ-26).
 
 ---
 
@@ -430,3 +433,30 @@ convention, or are documented quirks):
 byte-identical to real Redis except the two listed cases** (Grisu2 `7e22`,
 `ZADD NX` on a wrong-type key); 41-command `redis-cli` session identical;
 1M-member load identical at rank 500,000.
+
+### RJ-26 — TYPE, and WRONGTYPE everywhere
+
+*2026-12-01*
+
+**`TYPE`** (`command/generic/`, arity 2): `+string` `+list` `+hash` `+set`
+`+zset`, or `+none`. A simple string, as Redis sends it — the reply is a fixed
+type name, not user data. The `Type` enum's names are Redis's, so it's one
+`toLowerCase(Locale.ROOT)`.
+
+**WRONGTYPE** needed no new code — the decision in RJ-21 (one typed
+`Keyspace.get(key, Type)` that throws, one catch in `CommandHandler`) meant
+each type's commands picked it up as they were written. The error text exists
+in exactly one source file (`WrongTypeException`).
+
+What this ticket added is proof it holds everywhere:
+
+- `WrongTypeTest` creates a key of each of the five types and runs every
+  type-specific command belonging to the other four against it — **80
+  combinations** — checking the reply is WRONGTYPE and that `TYPE` still reports
+  the original type afterwards (nothing half-applied).
+- The type-agnostic commands (`EXISTS`, `DEL`, `SET`, `TYPE`) work on every type;
+  `SET` replaces a list/hash/set/zset outright, as in Redis.
+- The same 80 combinations plus `TYPE` cases replayed against real Redis on a
+  raw socket: **104 / 104 byte-identical.**
+
+**Checked:** 390 tests green; 25-command `redis-cli` session identical.

@@ -6,6 +6,7 @@ import com.prabh.redis.command.connection.EchoCommand;
 import com.prabh.redis.command.connection.PingCommand;
 import com.prabh.redis.command.generic.DelCommand;
 import com.prabh.redis.command.generic.ExistsCommand;
+import com.prabh.redis.command.generic.TypeCommand;
 import com.prabh.redis.command.hash.HdelCommand;
 import com.prabh.redis.command.hash.HgetCommand;
 import com.prabh.redis.command.hash.HgetallCommand;
@@ -59,7 +60,7 @@ public class Server {
         System.out.println("Listening on port " + server.serverSocket.getLocalPort());
         CommandRegistry commandRegistry = new CommandRegistry(List.of(
                 new PingCommand(), new EchoCommand(),
-                new DelCommand(), new ExistsCommand(),
+                new DelCommand(), new ExistsCommand(), new TypeCommand(),
                 new GetCommand(), new SetCommand(),
                 new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
                 new LrangeCommand(), new LlenCommand(),

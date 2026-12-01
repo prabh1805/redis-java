@@ -44,7 +44,16 @@ bytes) is compared on a raw socket, byte for byte.
   sets, insertion-ordered *listpack* after the first non-integer, with the
   conversion preserving sorted order) so `SMEMBERS` output matches Redis 8
   exactly for small sets — about 15 lines on top of a `LinkedHashSet`.
-- Test suite: 246 JUnit 5 tests, all green (as of RJ-24).
+- Hand-wrote a span-augmented skip list (Redis's `zskiplist` design) for sorted
+  sets: O(log n) insert/delete/rank, so `ZRANGE` at rank 999,990 of a 1M-member
+  set runs as fast as at rank 0, and `LIMIT 400000 10` skips by rank instead of
+  walking. Verified with a 20,000-operation randomized differential test against
+  a reference model, which catches deliberately injected span bugs.
+- Ported C `strtod` acceptance rules and Redis's `d2string`/fpconv score
+  formatting to Java: 347-command differential run against Redis byte-identical
+  apart from two documented cases; score text identical for 99.85% of 10,000
+  random doubles (every difference round-trips to the same double).
+- Test suite: 383 JUnit 5 tests, all green (as of RJ-25).
 
 ---
 
@@ -325,3 +334,99 @@ restart, so their diffs stand; the script now restarts our server itself.
 **Checked:** 246 tests green (`SetValueTest` pins each ordering case above,
 plus the 512 cut-over and 64-bit bounds); 48-command `redis-cli` session
 identical to real Redis; 7 raw-socket cases with binary members byte-identical.
+
+### RJ-25 — sorted sets on a hand-written skip list
+
+*2026-12-01*
+
+**Commands** (`command/zset/`): `ZADD` (-4), `ZSCORE` (3), `ZRANGE` (-4, with
+`WITHSCORES`), `ZRANGEBYSCORE` (-4, with `WITHSCORES` and `LIMIT`), `ZREM` (-3).
+
+**Structure** — two structures kept in step inside `ZSetValue`:
+
+- `HashMap<Key, Double>` member → score, for O(1) `ZSCORE` and for finding a
+  member's current score before moving or removing it.
+- `SkipList` (written from scratch, no `TreeMap` / `ConcurrentSkipListMap`)
+  ordered by (score, member), members compared as unsigned bytes like `memcmp`.
+  Same shape as Redis's `zskiplist`: up to 32 levels, p = 0.25, and a **span** on
+  every forward pointer — how many elements that pointer skips. Summing spans
+  while descending gives any node's rank, so:
+  - `ZRANGE z 500000 500009` finds rank 500,000 in O(log n), not 500,000 hops.
+  - `ZRANGEBYSCORE … LIMIT offset count` finds the first in-range node, then
+    jumps `offset` places by rank rather than walking them.
+- A score update is delete-at-old-score + insert-at-new; `ZREM` removes from
+  both; empty → key deleted.
+
+**Measured on 1M members** (`redis-benchmark -n 30000 -c 10`, same laptop):
+
+| Query | ours | real Redis 8.10 |
+|---|---|---|
+| `ZRANGE big 0 9` | 92k/s | 61k/s |
+| `ZRANGE big 500000 500009` | 127k/s | 61k/s |
+| `ZRANGE big 999990 999999` | 131k/s | 60k/s |
+| `ZRANGEBYSCORE big 5e8 +inf LIMIT 400000 10` | 82k/s | 55k/s |
+| `ZSCORE big member:0500000` | 154k/s | 66k/s |
+
+The point is the shape: throughput doesn't fall with rank depth, which is what
+O(log n) rank looks like. The ours-vs-Redis column is one noisy laptop run (real
+Redis was oddly flat at ~60k here) and isn't a claim of being faster. Both
+servers returned identical members and scores at rank 500,000, after the same
+pipelined 1M-member load.
+
+**Testing the skip list directly** (`SkipListTest`), since that's where an
+off-by-one hides: fixed rank and score-range cases copied from real Redis, tie
+ordering on binary members, and a **randomized differential test** — 20,000
+random inserts / deletes / score updates over 300 members, checked after every
+step against a plain sorted list (lengths, full order, random rank windows,
+random score windows with offsets). Mutation-checked: dropping the span
+increment in `insert` fails 9 tests; dropping the span decrement in `delete`
+fails *only* the randomized test.
+
+**Numbers in and out — matching C, not Java.** Java's `Double.parseDouble` and
+`Double.toString` disagree with Redis in many places, so both directions are
+hand-written in `util/Numbers`:
+
+| Input | Redis | Java's default |
+|---|---|---|
+| `0x10`, `0x1p3` (hex floats) | accepted | `0x10` rejected |
+| `inf`, `INF`, `Infinity` | accepted | only `Infinity` |
+| `1d`, `1f`, `" 1"`, `"1 "` | rejected | accepted |
+| `1e400`, `1e-400` | rejected (over/underflow) | `Infinity`, `0.0` |
+
+Range bounds (`ZRANGEBYSCORE` min/max) are parsed more loosely by Redis — plain
+`strtod`: leading spaces OK, `""` is 0, `"("` is exclusive 0, a NUL ends the
+number, `1e400` is just `inf`. Error text differs too
+(`ERR min or max is not a float`). Both parsers are reproduced.
+
+Output follows Redis's `d2string`: whole numbers within ±2^62 print as integers
+(`1e17` → `100000000000000000`), everything else as shortest round-trip digits
+laid out by a port of fpconv's `emit_digits` (`1e+20`, `2.5e-7`, `0.00001`,
+`1.2345678901234e-4`). Java gives the digits — with one fix, since it always
+writes two (`4.9E-324` where `5e-324` reads back the same).
+
+Measured agreement on score text: **9,985 / 10,000** random bit-pattern doubles
+and **9,998 / 10,000** everyday decimals print identically. Every difference is
+Redis's Grisu2 not finding the shortest form (e.g. `7e22` →
+`70000000000000004000000`); both strings read back as the identical double.
+Porting Grisu2 itself (~300 lines plus a powers-of-ten table) wasn't worth it.
+
+**Error ordering, from probing Redis:** options are parsed before scores and
+indices, which are parsed before the type check — e.g. `ZRANGEBYSCORE z x 1 FOO`
+is a syntax error, not a float error; `ZADD s x a` on a string key is a float
+error, not WRONGTYPE.
+
+**Deliberate differences** (all follow the "reject, never silently ignore"
+convention, or are documented quirks):
+
+- `ZADD` flags `NX XX GT LT CH INCR` → `ERR syntax error` (not implemented).
+  Consequence: `ZADD s NX 1 a` on a string key says syntax error where Redis
+  says WRONGTYPE.
+- `ZRANGE` `BYSCORE BYLEX REV LIMIT` → `ERR syntax error`.
+- `-0` scores are stored as `0`. Redis prints `0` for small (listpack) zsets but
+  `-0` once a zset has switched to its skiplist encoding — copying that would
+  mean tracking encoding conversions for a value almost nobody sends.
+
+**Checked:** 383 tests green; **347-command raw-socket differential run
+byte-identical to real Redis except the two listed cases** (Grisu2 `7e22`,
+`ZADD NX` on a wrong-type key); 41-command `redis-cli` session identical;
+1M-member load identical at rank 500,000.

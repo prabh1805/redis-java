@@ -22,6 +22,11 @@ import com.prabh.redis.command.set.SmembersCommand;
 import com.prabh.redis.command.set.SremCommand;
 import com.prabh.redis.command.string.GetCommand;
 import com.prabh.redis.command.string.SetCommand;
+import com.prabh.redis.command.zset.ZaddCommand;
+import com.prabh.redis.command.zset.ZrangeCommand;
+import com.prabh.redis.command.zset.ZrangebyscoreCommand;
+import com.prabh.redis.command.zset.ZremCommand;
+import com.prabh.redis.command.zset.ZscoreCommand;
 import com.prabh.redis.net.ByteReader;
 import com.prabh.redis.protocol.ProtocolException;
 import com.prabh.redis.protocol.RespParser;
@@ -59,7 +64,9 @@ public class Server {
                 new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
                 new LrangeCommand(), new LlenCommand(),
                 new HsetCommand(), new HgetCommand(), new HgetallCommand(), new HdelCommand(),
-                new SaddCommand(), new SremCommand(), new SmembersCommand(), new SismemberCommand()
+                new SaddCommand(), new SremCommand(), new SmembersCommand(), new SismemberCommand(),
+                new ZaddCommand(), new ZscoreCommand(), new ZrangeCommand(), new ZrangebyscoreCommand(),
+                new ZremCommand()
         ));
         while(true){
             Socket clientSocket = server.acceptClient();

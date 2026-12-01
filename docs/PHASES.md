@@ -99,8 +99,8 @@ and unknown-command error reply correctly.
       keyspace lock, after a benchmark showed concurrent pushes being lost
 - [x] Hashes: `HSET` `HGET` `HGETALL` `HDEL` (RJ-23)
 - [x] Sets: `SADD` `SREM` `SMEMBERS` `SISMEMBER` (RJ-24)
-- [ ] Sorted sets: `ZADD` `ZSCORE` `ZRANGE` `ZRANGEBYSCORE` `ZREM` — skip list plus
-      hash map (RJ-25)
+- [x] Sorted sets: `ZADD` `ZSCORE` `ZRANGE` `ZRANGEBYSCORE` `ZREM` — skip list plus
+      hash map (RJ-25). Hand-written skip list with spans for O(log n) rank
 - [ ] `TYPE`, and a wrong-type error for every command (RJ-26)
 - [ ] Phase 2 test suite gaps closed (RJ-30)
 

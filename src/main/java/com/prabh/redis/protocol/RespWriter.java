@@ -5,6 +5,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 
 public class RespWriter {
+    private static final byte[] CRLF = {'\r', '\n'};
+
     private final OutputStream out;
 
     public RespWriter(OutputStream out) {
@@ -19,8 +21,14 @@ public class RespWriter {
 
 
     public void writeError(String msg) throws IOException {
-        String res = "-" + msg + "\r\n";
-        out.write(res.getBytes(StandardCharsets.UTF_8));
+        writeError(msg.getBytes(StandardCharsets.UTF_8));
+    }
+
+    // For messages that quote client bytes; the caller must have removed CR and LF.
+    public void writeError(byte[] msg) throws IOException {
+        out.write('-');
+        out.write(msg);
+        out.write(CRLF);
     }
 
     public void writeBulkString(byte[] data) throws IOException {

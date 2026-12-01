@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phase 1 functionally done, a few loose ends open. Phase 2 next.**
+**Status: phase 1 done. Phase 2 in progress — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -89,14 +89,19 @@ and unknown-command error reply correctly.
 - The two-structure problem for sorted sets: ordering by score _and_ O(1)
   lookup by member
 
-**Build**
+**Build** (progress and evidence per ticket in [WORKLOG.md](WORKLOG.md))
 
-- Lists: `LPUSH` `RPUSH` `LPOP` `RPOP` `LRANGE` `LLEN`
-- Hashes: `HSET` `HGET` `HGETALL` `HDEL`
-- Sets: `SADD` `SREM` `SMEMBERS` `SISMEMBER`
-- Sorted sets: `ZADD` `ZSCORE` `ZRANGE` `ZRANGEBYSCORE` `ZREM` — skip list plus
-  hash map
-- `TYPE`, and a wrong-type error for every command
+- [x] Dispatcher: one class per command behind a `Command` interface and a
+      registry; Redis's signed arity checked in one place (RJ-31, RJ-32)
+- [x] Dispatcher tests; unknown-command error byte-identical to real Redis (RJ-33)
+- [ ] `Value` type per key, and a RESP array writer (RJ-21)
+- [ ] Lists: `LPUSH` `RPUSH` `LPOP` `RPOP` `LRANGE` `LLEN` (RJ-22)
+- [ ] Hashes: `HSET` `HGET` `HGETALL` `HDEL` (RJ-23)
+- [ ] Sets: `SADD` `SREM` `SMEMBERS` `SISMEMBER` (RJ-24)
+- [ ] Sorted sets: `ZADD` `ZSCORE` `ZRANGE` `ZRANGEBYSCORE` `ZREM` — skip list plus
+      hash map (RJ-25)
+- [ ] `TYPE`, and a wrong-type error for every command (RJ-26)
+- [ ] Phase 2 test suite gaps closed (RJ-30)
 
 **Done when:** every type works from `redis-cli`, `ZRANGEBYSCORE` returns
 correct ranges, and `LPUSH` on a string key returns a `WRONGTYPE` error.

@@ -33,6 +33,13 @@ class RespWriterTest {
     }
 
     @Test
+    void writesAnErrorFromRawBytesUntouched() throws Exception {
+        writer.writeError(new byte[]{'E', 'R', 'R', ' ', (byte) 0xFF});
+
+        assertArrayEquals(new byte[]{'-', 'E', 'R', 'R', ' ', (byte) 0xFF, '\r', '\n'}, out.toByteArray());
+    }
+
+    @Test
     void writesABulkString() throws Exception {
         writer.writeBulkString("hello".getBytes());
 

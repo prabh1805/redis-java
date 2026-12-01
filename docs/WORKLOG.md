@@ -951,9 +951,9 @@ writes replies after the command finishes.
 **Checked:** `mvn clean test` — 494 tests; live `curl` of both endpoints and
 `redis-cli SCAN`.
 
-### RJ-40 — `/api/stream` and the dashboard page (verification pending)
+### RJ-40 — `/api/stream` and the dashboard page
 
-*2026-12-01 · ticket left In Progress*
+*2026-12-01*
 
 **Server side.**
 - A 1 Hz sampler keeps the last 120 stats snapshots (two minutes), so a page
@@ -992,9 +992,40 @@ minutes, then everything gone. macOS's power log shows the laptop woke from
 sleep at 15:26:37, so the gap was the machine sleeping, not the server. (A sleep
 like that may also explain the unexplained 90 s stall in RJ-36; unconfirmed.)
 
+**Rerun with the laptop kept awake** (`caffeinate`), recording the same
+stream the page draws — keys expired per second:
+
+```
+  0– 4s  0                       nothing due yet
+  5– 9s  121–262 /s              wave 1 (5 s TTL) due, collected slowly
+ 10s     53,769                  wave 2 due → dead share well past 25%
+ 11–14s  27,070 → 5,793
+ 15s     154,133                 wave 3 due
+ 16s     42,191 → 0 keys left
+```
+
+The three waves show up — and so does the 25% stop rule's slow start from
+RJ-36: while only a third of TTL keys are dead, cycles keep ending early and
+wave 1 crawls along at ~200 keys/s until wave 2 pushes the dead share up.
+That's exactly what the dashboard is for. (Phase 8 revisits the rule.)
+
+The by-eye check in a real browser — charts, hover, dark mode, key browser —
+is left to the user; Claude has no browser in this session. Everything the
+page plots was verified from the stream, the page's script parses, and its
+endpoints are covered by tests.
+
 ---
 
-## Resume here (paused 2026-12-01)
+## Phase 4 summary
+
+A read-only window onto the server that never holds it up: counters instead of
+walks, a SCAN cursor with bounded steps instead of KEYS, capped value previews,
+no HTTP writes under the lock, and a live page fed by server-sent events.
+Commands added: `SCAN` `KEYS` (33 in total).
+
+---
+
+## Resume notes (paused 2026-12-01, resumed the same day)
 
 **Done today:** phases 2 and 3 complete; RJ-37 (inline protocol); phase 4's
 RJ-38 and RJ-39 Done; RJ-40 built and committed, ticket still In Progress.

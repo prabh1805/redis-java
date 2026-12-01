@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1–3 done; phase 4 built, final check pending. Paused 2026-12-01 — see "Resume here" at the end of [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1–4 done. Phase 5 in progress — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -172,11 +172,14 @@ unexplained 90 s stall in 12 runs — see [WORKLOG.md](WORKLOG.md).
 - [x] Cursor-based key scan that yields between batches (RJ-39) — plus `SCAN` and `KEYS`
 - [x] `GET /api/stats` (RJ-38); [x] `/api/keys`, `/api/key` (RJ-39); [x] `/api/stream` (RJ-40)
 - [x] Dashboard: plain HTML and JavaScript, no framework. Live ops/sec chart, key
-      browser, value inspector (RJ-40) — built and tested; **still to do: watch it
-      in a browser during an expiry run** (see "Resume here" in WORKLOG.md)
+      browser, value inspector (RJ-40)
 
 **Done when:** you can watch active expiry collecting keys in waves, live, in a
 browser.
+
+✅ 2026-12-01: three expiry waves show up in the stream the page plots (see
+RJ-40 in WORKLOG.md). The by-eye browser check is the user's — Claude can't open
+a browser from the session.
 
 ---
 

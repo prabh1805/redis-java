@@ -46,6 +46,10 @@ public class EventLoop {
     private final ReplicationMaster master;
     private final ByteBuffer readBuffer = ByteBuffer.allocate(64 * 1024);
     private final List<Client> draining = new ArrayList<>();
+    // replicas found this pass. moved out only after the pass: cancelling a key needs a selectNow()
+    // to finish, and calling that while iterating the selected keys threw a
+    // ConcurrentModificationException and killed the loop (found in RJ-49)
+    private final List<Client> handOvers = new ArrayList<>();
 
     private final class Client {
         final SocketChannel channel;
@@ -53,6 +57,7 @@ public class EventLoop {
         final ByteArrayOutputStream replies = new ByteArrayOutputStream();
         final CommandHandler handler;
         ByteBuffer unsent;
+        ReplicaFeeder feeder;
         boolean closing;
         long drainUntil;
 
@@ -125,6 +130,7 @@ public class EventLoop {
                 }
             }
             finishDraining();
+            finishHandOvers();
         }
     }
 
@@ -162,7 +168,9 @@ public class EventLoop {
                     client.handler.handle(command);
                     ReplicaFeeder feeder = client.handler.takeHandOver();
                     if (feeder != null) {
-                        handOver(client, key, feeder);
+                        key.cancel();
+                        client.feeder = feeder;
+                        handOvers.add(client);
                         return aofPosition;
                     }
                 }
@@ -182,20 +190,26 @@ public class EventLoop {
         }
     }
 
-    // a replica: it leaves the loop and gets its own thread with a blocking socket, so however
-    // slowly it reads, nobody else waits for it
-    private void handOver(Client client, SelectionKey key, ReplicaFeeder feeder) throws IOException {
-        key.cancel();
-        selector.selectNow();   // finishes the cancel, so the channel can go back to blocking mode
-        client.channel.configureBlocking(true);
-        stats.clientDisconnected();
-        Thread.ofPlatform().name("replica-feed").start(() -> {
-            try (SocketChannel channel = client.channel) {
-                feeder.run(Channels.newOutputStream(channel));
-            } catch (IOException e) {
-                // gone
-            }
-        });
+    // replicas leave the loop and get their own thread with a blocking socket, so however slowly
+    // they read, nobody else waits for them
+    private void finishHandOvers() throws IOException {
+        if (handOvers.isEmpty()) {
+            return;
+        }
+        selector.selectNow();   // completes the cancels, so the channels can go back to blocking mode
+        for (Client client : handOvers) {
+            client.channel.configureBlocking(true);
+            stats.clientDisconnected();
+            ReplicaFeeder feeder = client.feeder;
+            Thread.ofPlatform().name("replica-feed").start(() -> {
+                try (SocketChannel channel = client.channel) {
+                    feeder.run(Channels.newOutputStream(channel));
+                } catch (IOException e) {
+                    // gone
+                }
+            });
+        }
+        handOvers.clear();
     }
 
     private void queueReplies(Client client) {

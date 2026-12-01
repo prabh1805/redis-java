@@ -94,7 +94,7 @@ public final class ReplicationMaster {
 
     void detach(ReplicaFeeder feeder) {
         if (replicas.remove(feeder)) {
-            System.out.printf("replication: replica %s gone%n", feeder.address());
+            System.out.println("replication: a replica disconnected");
         }
     }
 

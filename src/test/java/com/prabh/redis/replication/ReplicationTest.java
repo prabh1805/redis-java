@@ -187,11 +187,55 @@ class ReplicationTest {
         assertEquals(2, proxy.fullResyncsSeen());
     }
 
+    // RJ-49 regression: a replica connecting while other clients are busy used to kill the event loop
+    // (selectNow() during the selected-key iteration -> ConcurrentModificationException)
+    @Test
+    void aReplicaJoiningMidLoadDoesNotBreakTheLoop() throws Exception {
+        startMaster();
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        List<Thread> writers = new ArrayList<>();
+        int port = proxy.target;
+        for (int c = 0; c < 20; c++) {
+            int client = c;
+            writers.add(Thread.ofVirtual().start(() -> {
+                try (Socket s = new Socket("localhost", port)) {
+                    s.setSoTimeout(3000);
+                    InputStream in = s.getInputStream();
+                    byte[] reply = new byte[5];
+                    for (int i = 0; !stop.get(); i++) {
+                        String k = "k" + client + "-" + i;
+                        s.getOutputStream().write(("*3\r\n$3\r\nSET\r\n$" + k.length() + "\r\n" + k + "\r\n$1\r\nv\r\n").getBytes());
+                        in.readNBytes(reply, 0, 5);
+                    }
+                } catch (IOException e) {
+                    // test over
+                }
+            }));
+        }
+        Thread.sleep(200);
+        for (int round = 0; round < 5; round++) {
+            try (Socket replica = new Socket("localhost", port)) {
+                replica.setSoTimeout(3000);
+                replica.getOutputStream().write("*3\r\n$5\r\nPSYNC\r\n$1\r\n?\r\n$2\r\n-1\r\n".getBytes());
+                assertTrue(new String(replica.getInputStream().readNBytes(11)).startsWith("+FULLRESYNC"));
+            }
+        }
+        stop.set(true);
+        for (Thread t : writers) {
+            t.join();
+        }
+        try (Socket s = new Socket("localhost", port)) {
+            s.setSoTimeout(3000);
+            s.getOutputStream().write("*1\r\n$6\r\nDBSIZE\r\n".getBytes());
+            assertEquals(':', s.getInputStream().read(), "the loop is still answering");
+        }
+    }
+
     // a man-in-the-middle the test controls: forwards bytes both ways, can drop every connection,
     // and counts +FULLRESYNC replies going past
     private static final class Proxy {
         private final ServerSocket server = new ServerSocket(0);
-        private final int target;
+        final int target;
         private final List<Socket> open = new java.util.concurrent.CopyOnWriteArrayList<>();
         private volatile int made;
         private volatile int fulls;

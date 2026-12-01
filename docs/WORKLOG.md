@@ -116,7 +116,12 @@ bytes) is compared on a raw socket, byte for byte.
   ID + byte offsets + a 1 MB ring-buffer backlog, Redis's PSYNC shape), slow
   replicas isolated on their own feeder threads, and tested link failure with an
   in-test TCP proxy that cuts connections.
-- Test suite: 555 JUnit 5 tests, all green (as of RJ-48).
+- Verified replication under load with two real servers: 0 of ~50,000 keys
+  differ after 10 s of writes from 150 clients and after `kill -9` of the
+  replica mid-load; median lag ~45 KB at 6–8 MB/s; 1M-key full resync ≈ 1.1 s.
+  The load test caught an event-loop crash (concurrent modification during a
+  replica hand-over), fixed with a regression test.
+- Test suite: 556 JUnit 5 tests, all green (as of RJ-49, phase 7 complete).
 
 ---
 
@@ -1550,6 +1555,74 @@ second full resync with all data present. Live with two servers (6379 master,
 6382 replica): full resync at startup, types and TTL across, live `SET`/`DEL`
 arrive, `READONLY`, `ROLE` offsets equal on both sides, every `REPLICAOF`
 reply.
+
+### RJ-49 — replication under load
+
+*2026-12-01*
+
+Two real processes: master on 6379, replica on 6382 (`--replicaof 127.0.0.1
+6379`), both event loops. Load: `redis-benchmark` SET + LPUSH + RPUSH, 50
+clients each (150 total), over 50,000 random keys. Consistency is checked key by
+key: every key's type and full value (`GET` / `LRANGE`) on both servers, once
+the replica's offset equals the master's.
+
+**A crash found first.** The first kill-and-restart run left the master
+unresponsive. Its log: `ConcurrentModificationException` at `EventLoop.run` —
+the event loop's thread had died. The hand-over to a replica feeder called
+`selector.selectNow()` (needed to finish cancelling the key) *while the loop was
+still iterating the selected keys*; with other clients busy in the same pass,
+that modified the set under the iterator. The in-JVM tests never had other
+clients active at the moment of a `PSYNC`, so they never hit it. Fix: the
+hand-over only cancels the key and queues the client; after the pass, one
+`selectNow()` completes all cancels and the feeders start. New regression test:
+a replica `PSYNC`s five times while 20 clients write — it fails (read timeout,
+dead loop) on the old code and passes on the fix.
+
+**Results** (2 runs each):
+
+| | run 1 | run 2 |
+|---|---|---|
+| Steady load: stream rate | 7.6 MB/s | 5.8 MB/s |
+| Replica lag (median / max over ~20 samples) | 45.5 / 144 KB | 41.1 / 58 KB |
+| Keys differing after 10 s of load | **0** of 50,001 | **0** of 50,000 |
+| `kill -9` replica at 3 s, restart at 5 s, load until 10 s → keys differing | **0** of 50,001 | **0** of 50,001 |
+
+Lag is sampled replica-first, so each sample is an upper bound; ~45 KB at
+6–8 MB/s is roughly 6–8 ms of writes behind. The restarted replica comes back
+with a full resync (it keeps no replication state on disk) and catches up while
+the load is still running.
+
+**Full resync at 1M keys** (`REPLICAOF` on a freshly started replica, until
+`ROLE` says `connected`):
+
+| | run 1 | run 2 |
+|---|---|---|
+| Master: snapshot under the lock | 156 ms | 172 ms |
+| Replica: load 32 MB | 227 ms | 239 ms |
+| Total, including the replica JVM starting | 1,133 ms | 1,162 ms |
+
+The master's pause is the same stop-the-world freeze as `BGSAVE` (RJ-43) — the
+no-`fork()` cost again.
+
+**What's covered and what isn't:** consistency under sustained writes; replica
+killed and restarted (full resync); link cut and resumed (partial resync — in
+`ReplicationTest` via the proxy); replica further behind than the backlog (full
+resync — also `ReplicationTest`). Not handled, by design and stated: a master
+restart gives the replica a new replid and therefore a full resync (no persisted
+replication state); asynchronous replication means a write acknowledged by the
+master can be lost if the master dies before the replica receives it — the same
+trade Redis makes.
+
+---
+
+## Phase 7 summary
+
+Master → replica replication in our own format with Redis's protocol shape:
+replication ID + byte offsets, a 1 MB backlog for partial resyncs, snapshot +
+stream for full ones, slow replicas isolated on their own threads, read-only
+replicas, automatic reconnect. Proven under load across two processes (0
+differing keys, including a `kill -9`), and the load test found and fixed a real
+event-loop crash. Commands added: `PSYNC` `ROLE` `REPLICAOF` (40 in total).
 
 ---
 

@@ -48,6 +48,10 @@ import com.prabh.redis.persistence.Snapshot;
 import com.prabh.redis.persistence.SnapshotSaver;
 import com.prabh.redis.command.server.BgsaveCommand;
 import com.prabh.redis.command.server.SaveCommand;
+import com.prabh.redis.command.server.PsyncCommand;
+import com.prabh.redis.command.server.RoleCommand;
+import com.prabh.redis.replication.ReplicaFeeder;
+import com.prabh.redis.replication.ReplicationMaster;
 import com.prabh.redis.command.server.BgrewriteaofCommand;
 import com.prabh.redis.protocol.ProtocolException;
 import com.prabh.redis.protocol.RespParser;
@@ -129,6 +133,9 @@ public class Server {
         commands.add(new SaveCommand(saver));
         commands.add(new BgsaveCommand(saver));
         commands.add(new BgrewriteaofCommand(new AofRewriter(keyspace, aof, config.dir().resolve("appendonly.aof"))));
+        ReplicationMaster master = new ReplicationMaster(keyspace);
+        commands.add(new PsyncCommand(master));
+        commands.add(new RoleCommand(master));
         CommandRegistry commandRegistry = new CommandRegistry(commands);
         new ExpiryCollector(keyspace).start();
         Stats stats = new Stats();
@@ -137,7 +144,7 @@ public class Server {
         admin.start();
         if (config.io() == Config.Io.EVENTLOOP) {
             server.serverSocket.close();
-            EventLoop loop = new EventLoop(config.port(), keyspace, commandRegistry, stats, appendOnly);
+            EventLoop loop = new EventLoop(config.port(), keyspace, commandRegistry, stats, appendOnly, master);
             System.out.println("Listening on port " + loop.port() + " (event loop), dashboard on http://localhost:" + admin.port());
             loop.run();
             return;
@@ -157,13 +164,19 @@ public class Server {
                     ByteReader reader = new ByteReader(clientSocket.getInputStream());
                     RespParser parser = new RespParser(reader);
                     RespWriter respWriter = new RespWriter(out);
-                    CommandHandler handler = new CommandHandler(respWriter, keyspace, commandRegistry, stats, appendOnly);
+                    CommandHandler handler = new CommandHandler(respWriter, keyspace, commandRegistry, stats, appendOnly, master);
 
                     try {
                         while (true) {
                             List<byte[]> command = parser.readCommand();
                             if (command == null) break;
                             handler.handle(command);
+                            // a replica: this thread becomes its feed until it goes away
+                            ReplicaFeeder feeder = handler.takeHandOver();
+                            if (feeder != null) {
+                                feeder.run(out);
+                                break;
+                            }
                         }
                     } catch (ProtocolException e) {
                         respWriter.writeError(("ERR Protocol error: " + e.getMessage()).getBytes(StandardCharsets.ISO_8859_1));

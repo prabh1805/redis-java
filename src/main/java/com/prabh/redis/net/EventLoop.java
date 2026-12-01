@@ -7,6 +7,8 @@ import com.prabh.redis.persistence.Aof;
 import com.prabh.redis.protocol.ProtocolException;
 import com.prabh.redis.protocol.RespDecoder;
 import com.prabh.redis.protocol.RespWriter;
+import com.prabh.redis.replication.ReplicaFeeder;
+import com.prabh.redis.replication.ReplicationMaster;
 import com.prabh.redis.store.Keyspace;
 
 import java.io.ByteArrayOutputStream;
@@ -16,6 +18,7 @@ import java.net.StandardSocketOptions;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
+import java.nio.channels.Channels;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +43,7 @@ public class EventLoop {
     private final CommandRegistry registry;
     private final Stats stats;
     private final Aof aof;
+    private final ReplicationMaster master;
     private final ByteBuffer readBuffer = ByteBuffer.allocate(64 * 1024);
     private final List<Client> draining = new ArrayList<>();
 
@@ -54,12 +58,18 @@ public class EventLoop {
 
         Client(SocketChannel channel) {
             this.channel = channel;
-            this.handler = new CommandHandler(new RespWriter(replies), keyspace, registry, stats, aof);
+            this.handler = new CommandHandler(new RespWriter(replies), keyspace, registry, stats, aof, master);
             handler.deferAofWaits();
         }
     }
 
     public EventLoop(int port, Keyspace keyspace, CommandRegistry registry, Stats stats, Aof aof) throws IOException {
+        this(port, keyspace, registry, stats, aof, null);
+    }
+
+    public EventLoop(int port, Keyspace keyspace, CommandRegistry registry, Stats stats, Aof aof,
+                     ReplicationMaster master) throws IOException {
+        this.master = master;
         this.keyspace = keyspace;
         this.registry = registry;
         this.stats = stats;
@@ -150,6 +160,11 @@ public class EventLoop {
                 List<byte[]> command;
                 while ((command = client.decoder.next()) != null) {
                     client.handler.handle(command);
+                    ReplicaFeeder feeder = client.handler.takeHandOver();
+                    if (feeder != null) {
+                        handOver(client, key, feeder);
+                        return aofPosition;
+                    }
                 }
                 aofPosition = Math.max(aofPosition, client.handler.takeAofPosition());
                 if (n < readBuffer.capacity()) {
@@ -165,6 +180,22 @@ public class EventLoop {
             close(client, key);
             return aofPosition;
         }
+    }
+
+    // a replica: it leaves the loop and gets its own thread with a blocking socket, so however
+    // slowly it reads, nobody else waits for it
+    private void handOver(Client client, SelectionKey key, ReplicaFeeder feeder) throws IOException {
+        key.cancel();
+        selector.selectNow();   // finishes the cancel, so the channel can go back to blocking mode
+        client.channel.configureBlocking(true);
+        stats.clientDisconnected();
+        Thread.ofPlatform().name("replica-feed").start(() -> {
+            try (SocketChannel channel = client.channel) {
+                feeder.run(Channels.newOutputStream(channel));
+            } catch (IOException e) {
+                // gone
+            }
+        });
     }
 
     private void queueReplies(Client client) {

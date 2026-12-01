@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1–6 done. Phase 7 next — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1–6 done. Phase 7 in progress — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -257,13 +257,15 @@ result, not a preference.
 - What is lost when a master dies before replicating an acknowledged write
 - Replication backlog as a ring buffer, and what happens when it's exhausted
 
-**Build**
+**Build** (tickets RJ-47..49)
 
-- `REPLICAOF` — replica connects to master
-- Full resync: snapshot transfer, then the backlog accumulated during transfer
-- Command stream to replicas
-- Partial resync via offsets, if time allows
-- Replica serves reads, refuses writes
+- [x] Master side: command stream to replicas, 1 MB backlog, `PSYNC` full and
+      partial resync, `ROLE` (RJ-47)
+- [ ] `REPLICAOF` — replica connects to master (RJ-48)
+- [ ] Full resync on the replica: load the snapshot, then apply the stream (RJ-48)
+- [ ] Partial resync via offsets after a broken link (RJ-48)
+- [ ] Replica serves reads, refuses writes (RJ-48)
+- [ ] Under load: consistency, kill/restart recovery, lag (RJ-49)
 
 **Done when:** a replica stays consistent with a master under sustained writes,
 and recovers correctly after being killed and restarted.

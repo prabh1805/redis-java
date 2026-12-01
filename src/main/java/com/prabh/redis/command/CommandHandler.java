@@ -2,6 +2,9 @@ package com.prabh.redis.command;
 
 import com.prabh.redis.admin.Stats;
 import com.prabh.redis.persistence.Aof;
+import com.prabh.redis.replication.HandOver;
+import com.prabh.redis.replication.ReplicaFeeder;
+import com.prabh.redis.replication.ReplicationMaster;
 import com.prabh.redis.protocol.RespWriter;
 import com.prabh.redis.store.Keyspace;
 import com.prabh.redis.store.WrongTypeException;
@@ -27,6 +30,10 @@ public class CommandHandler {
     private long aofPosition = -1;
     // the event loop waits once for a whole batch of clients instead of once per command
     private boolean deferAofWait;
+    // null when nothing replicates from this server
+    private final ReplicationMaster master;
+    // set when this connection turned out to be a replica (PSYNC): the I/O layer hands it over
+    private ReplicaFeeder handOver;
 
     public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry) {
         this(respWriter, keyspace, registry, new Stats(), null);
@@ -37,6 +44,12 @@ public class CommandHandler {
     }
 
     public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry, Stats stats, Aof aof) {
+        this(respWriter, keyspace, registry, stats, aof, null);
+    }
+
+    public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry, Stats stats, Aof aof,
+                          ReplicationMaster master) {
+        this.master = master;
         this.respWriter = respWriter;
         this.keyspace = keyspace;
         this.registry = registry;
@@ -72,6 +85,13 @@ public class CommandHandler {
         deferAofWait = true;
     }
 
+    // non-null once this connection has become a replica's feed; the caller stops treating it as a client
+    public ReplicaFeeder takeHandOver() {
+        ReplicaFeeder feeder = handOver;
+        handOver = null;
+        return feeder;
+    }
+
     // the furthest AOF position written since the last call, or -1
     public long takeAofPosition() {
         long position = aofPosition;
@@ -84,12 +104,21 @@ public class CommandHandler {
         try {
             long errorsBefore = respWriter.errorsWritten();
             cmd.execute(command, keyspace, respWriter);
-            // only writes that went through - a command that answered with an error changed nothing
-            if (aof != null && cmd.isWrite() && respWriter.errorsWritten() == errorsBefore) {
-                aofPosition = aof.append(cmd.toLog(command, keyspace));
+            // only writes that went through - a command that answered with an error changed nothing.
+            // the same entries go to the AOF and to the replicas
+            if ((aof != null || master != null) && cmd.isWrite() && respWriter.errorsWritten() == errorsBefore) {
+                List<List<byte[]>> entries = cmd.toLog(command, keyspace);
+                if (aof != null) {
+                    aofPosition = aof.append(entries);
+                }
+                if (master != null) {
+                    master.propagate(entries);
+                }
             }
         } catch (WrongTypeException e) {
             respWriter.writeError(e.getMessage());
+        } catch (HandOver h) {
+            handOver = h.feeder();
         } finally {
             keyspace.lock().unlock();
         }

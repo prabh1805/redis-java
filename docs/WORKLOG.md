@@ -112,7 +112,7 @@ bytes) is compared on a raw socket, byte for byte.
   connections 28 ms vs 55–124 ms — and explained why (a single lock gives
   threads overhead without parallelism). Found and fixed a hang at 1,000
   connections caused by Java's default accept backlog of 50.
-- Test suite: 542 JUnit 5 tests, all green (as of RJ-46, phase 6 complete).
+- Test suite: 551 JUnit 5 tests, all green (as of RJ-47).
 
 ---
 
@@ -1460,6 +1460,49 @@ RJ-29 memory bug), one command layer and one persistence layer — and an
 experiment with a result: on this workload the single-threaded event loop wins
 or ties everywhere, for a reason that can be stated (a global lock leaves threads
 all overhead, no parallelism). The event loop is the default.
+
+---
+
+## Phase 7 — replication
+
+Our own format end to end (decided): a replica of this server talks to a master
+of this server, not to real Redis. The protocol keeps Redis's shape — `PSYNC`,
+`+FULLRESYNC`, `+CONTINUE`, a replication ID and byte offsets.
+
+### RJ-47 — the master side
+
+*2026-12-01*
+
+- **One stream.** Every write that went through produces its log entries once
+  (`Command.toLog`, the same absolute-TTL entries the AOF gets) and
+  `CommandHandler` hands them to the AOF *and* to `ReplicationMaster.propagate`,
+  under the keyspace lock — so the stream is in exactly the order commands ran.
+- **Offsets and a backlog.** The stream has a 40-hex-char `replid` and a byte
+  offset; the last 1 MB lives in a ring buffer (`Backlog`).
+- **`PSYNC <replid> <offset>`** (arity -3): on our history and still in the
+  backlog → `+CONTINUE <replid>` and the missed bytes; otherwise →
+  `+FULLRESYNC <replid> <offset>`, `$<len>`, a snapshot in our `.rjdb` format,
+  then the stream from that offset. Decided and snapshotted under the keyspace
+  lock, so nothing written afterwards can slip in between the snapshot and the
+  stream.
+- **Hand-over.** After `PSYNC` the connection stops being a client. The command
+  raises a `HandOver`; the event loop cancels the key, flips the channel to
+  blocking and gives it a dedicated feeder thread (in the thread model the
+  client's own thread becomes the feeder). The master only *queues* bytes for a
+  replica; its feeder writes them. A slow replica slows only itself — and one
+  more than 64 MB behind is cut loose to reconnect and resync (Redis's
+  `client-output-buffer-limit` idea).
+- **`ROLE`** (arity 1): `["master", offset, [[address, port, sent offset]]]`.
+
+**Checked:** 551 tests — the backlog against a plain copy of the stream over 2,000
+random appends (with wrap-around); failed writes not propagated; full resync
+carries the snapshot then only later writes; partial resync carries exactly the
+missed bytes; a foreign replid or an offset already overwritten → full; `PSYNC`
+writes no normal reply and hands over; a replica 70 MB behind is dropped. Live,
+in both I/O models: raw `PSYNC ? -1` → `+FULLRESYNC <id> 63` + a 61-byte
+snapshot, a write from another client arrives on the stream, `ROLE` shows the
+replica, and reconnecting at offset 63 → `+CONTINUE` + exactly the 27 missed
+bytes.
 
 ---
 

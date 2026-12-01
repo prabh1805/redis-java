@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>redis-java dashboard</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f6f6f6;
+    --surface-1: #ffffff;
+    --border: #e2e2e2;
+    --grid: #ececec;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --series-1: #257de0;
+    --series-2: #f47230;
+    --accent-bg: #eaf2fc;
+  }
+  @media (prefers-color-scheme: dark) {
+    .viz-root {
+      color-scheme: dark;
+      --surface-0: #111111;
+      --surface-1: #191919;
+      --border: #2e2e2e;
+      --grid: #262626;
+      --text-primary: #efefef;
+      --text-secondary: #9c9c9c;
+      --series-1: #338ced;
+      --series-2: #e76624;
+      --accent-bg: #16263a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .viz-root { background: var(--surface-0); color: var(--text-primary); min-height: 100vh; padding: 20px 24px 40px; }
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; }
+  .muted { color: var(--text-secondary); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .tile .label { font-size: 12px; color: var(--text-secondary); }
+  .tile .value { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: 180px; overflow: visible; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 5px; }
+  .tip { position: absolute; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+         border-radius: 6px; padding: 6px 8px; font-size: 12px; white-space: nowrap; display: none;
+         box-shadow: 0 2px 8px rgba(0,0,0,.12); font-variant-numeric: tabular-nums; }
+  .browser { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+  .controls { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  input, select, button { font: inherit; color: var(--text-primary); background: var(--surface-1);
+                          border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--text-secondary); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; font-weight: 600; color: var(--text-secondary); font-size: 12px; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+  td { padding: 4px 6px; border-bottom: 1px solid var(--grid); font-variant-numeric: tabular-nums; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover, tbody tr.selected { background: var(--accent-bg); }
+  .keys-wrap { max-height: 360px; overflow: auto; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; }
+  pre { margin: 0; white-space: pre-wrap; word-break: break-all; font-size: 12px; max-height: 360px; overflow: auto; }
+  .binary { color: var(--text-secondary); font-style: italic; }
+  @media (max-width: 1000px) { .tiles { grid-template-columns: repeat(3, 1fr); } .charts, .browser { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="viz-root">
+  <header>
+    <h1>redis-java</h1>
+    <span class="muted" id="status">connecting…</span>
+  </header>
+
+  <section class="tiles">
+    <div class="card tile"><div class="label">Ops / sec</div><div class="value" id="t-ops">–</div></div>
+    <div class="card tile"><div class="label">Clients</div><div class="value" id="t-clients">–</div></div>
+    <div class="card tile"><div class="label">Keys</div><div class="value" id="t-keys">–</div></div>
+    <div class="card tile"><div class="label">Keys with a TTL</div><div class="value" id="t-ttl">–</div></div>
+    <div class="card tile"><div class="label">Expired, total</div><div class="value" id="t-expired">–</div></div>
+    <div class="card tile"><div class="label">Heap used</div><div class="value" id="t-heap">–</div></div>
+  </section>
+
+  <section class="charts">
+    <div class="card chart" id="c-ops"><h2>Ops / sec</h2><svg role="img" aria-label="Operations per second, last two minutes"></svg><div class="tip"></div></div>
+    <div class="card chart" id="c-keys"><h2>Keys</h2>
+      <div class="legend"><span><i style="background:var(--series-1)"></i>All keys</span><span><i style="background:var(--series-2)"></i>With a TTL</span></div>
+      <svg role="img" aria-label="Key count and keys with a TTL, last two minutes"></svg><div class="tip"></div></div>
+    <div class="card chart" id="c-expired"><h2>Keys expired / sec</h2><svg role="img" aria-label="Keys expired per second, last two minutes"></svg><div class="tip"></div></div>
+  </section>
+
+  <section class="browser">
+    <div class="card">
+      <h2>Keys</h2>
+      <div class="controls">
+        <input id="pattern" value="*" placeholder="pattern, e.g. user:*" aria-label="Key pattern">
+        <select id="type" aria-label="Type">
+          <option value="">any type</option><option>string</option><option>list</option>
+          <option>hash</option><option>set</option><option>zset</option>
+        </select>
+        <button id="search">Scan</button>
+        <button id="more" disabled>More</button>
+        <span class="muted" id="scan-note"></span>
+      </div>
+      <div class="keys-wrap">
+        <table><thead><tr><th>Key</th><th>Type</th><th>TTL</th></tr></thead><tbody id="rows"></tbody></table>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Value</h2>
+      <div id="inspector" class="muted">Pick a key on the left.</div>
+    </div>
+  </section>
+</div>
+
+<script>
+// ---- formatting ----
+const fmt = n => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(0) + 'k' : String(Math.round(n));
+const full = n => Math.round(n).toLocaleString();
+const mb = b => (b / 1048576).toFixed(0) + ' MB';
+const css = name => getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(name).trim();
+const time = t => new Date(t).toLocaleTimeString();
+
+// binary values come back as {"base64": ...}
+function text(v) {
+  if (v && typeof v === 'object' && 'base64' in v) {
+    const bytes = atob(v.base64);
+    let hex = '';
+    for (let i = 0; i < Math.min(bytes.length, 64); i++) hex += bytes.charCodeAt(i).toString(16).padStart(2, '0') + ' ';
+    return { binary: true, shown: hex.trim() + (bytes.length > 64 ? ' …' : '') };
+  }
+  return { binary: false, shown: v };
+}
+function cell(v) {
+  const t = text(v);
+  const span = document.createElement('span');
+  span.textContent = t.binary ? 'binary: ' + t.shown : t.shown;
+  if (t.binary) span.className = 'binary';
+  return span;
+}
+
+// ---- a small svg line chart: thin lines, recessive grid, crosshair + tooltip on hover ----
+function lineChart(root, series) {
+  const svg = root.querySelector('svg');
+  const tip = root.querySelector('.tip');
+  const ns = 'http://www.w3.org/2000/svg';
+  let points = [];
+  const pad = { l: 44, r: series.length > 1 ? 70 : 12, t: 8, b: 20 };
+
+  function draw(data) {
+    points = data;
+    const w = svg.clientWidth, h = svg.clientHeight;
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    svg.innerHTML = '';
+    if (data.length < 2) return;
+    const x0 = data[0].time, x1 = data[data.length - 1].time;
+    let max = 0;
+    for (const d of data) for (const s of series) max = Math.max(max, s.value(d));
+    max = max > 0 ? niceMax(max) : 1;
+    const x = t => pad.l + (t - x0) / (x1 - x0 || 1) * (w - pad.l - pad.r);
+    const y = v => h - pad.b - v / max * (h - pad.t - pad.b);
+    root._scale = { x, y, w, h };
+
+    for (let i = 0; i <= 4; i++) {
+      const v = max * i / 4, yy = y(v);
+      line(pad.l, yy, w - pad.r, yy, css('--grid'), 1);
+      label(pad.l - 6, yy + 4, fmt(v), 'end');
+    }
+    label(pad.l, h - 4, time(x0), 'start');
+    label(w - pad.r, h - 4, time(x1), 'end');
+
+    for (const s of series) {
+      const path = document.createElementNS(ns, 'path');
+      path.setAttribute('d', data.map((d, i) => (i ? 'L' : 'M') + x(d.time).toFixed(1) + ' ' + y(s.value(d)).toFixed(1)).join(''));
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', css(s.color));
+      path.setAttribute('stroke-width', 2);
+      path.setAttribute('stroke-linejoin', 'round');
+      svg.appendChild(path);
+      if (series.length > 1) {
+        // direct label at the end of each line, in text ink, next to a mark in the series colour
+        const last = data[data.length - 1];
+        const ly = y(s.value(last));
+        const dot = document.createElementNS(ns, 'circle');
+        dot.setAttribute('cx', x(last.time)); dot.setAttribute('cy', ly); dot.setAttribute('r', 4);
+        dot.setAttribute('fill', css(s.color)); dot.setAttribute('stroke', css('--surface-1')); dot.setAttribute('stroke-width', 2);
+        svg.appendChild(dot);
+        label(x(last.time) + 8, ly + (s.labelNudge || 0) + 4, s.name, 'start', css('--text-primary'));
+      }
+    }
+    const cross = document.createElementNS(ns, 'line');
+    cross.setAttribute('stroke', css('--text-secondary')); cross.setAttribute('stroke-width', 1);
+    cross.style.display = 'none'; cross.id = root.id + '-cross';
+    svg.appendChild(cross);
+  }
+
+  function line(x1, y1, x2, y2, color, width) {
+    const l = document.createElementNS(ns, 'line');
+    Object.entries({ x1, y1, x2, y2, stroke: color, 'stroke-width': width }).forEach(([k, v]) => l.setAttribute(k, v));
+    svg.appendChild(l);
+  }
+  function label(x, y, s, anchor, color) {
+    const t = document.createElementNS(ns, 'text');
+    t.setAttribute('x', x); t.setAttribute('y', y); t.setAttribute('text-anchor', anchor);
+    t.setAttribute('font-size', 11); t.setAttribute('fill', color || css('--text-secondary'));
+    t.textContent = s;
+    svg.appendChild(t);
+  }
+
+  svg.addEventListener('mousemove', e => {
+    if (points.length < 2 || !root._scale) return;
+    const { x, w } = root._scale;
+    const box = svg.getBoundingClientRect();
+    const mx = e.clientX - box.left;
+    let best = points[0];
+    for (const d of points) if (Math.abs(x(d.time) - mx) < Math.abs(x(best.time) - mx)) best = d;
+    const cx = x(best.time);
+    const cross = svg.querySelector('#' + root.id + '-cross');
+    Object.entries({ x1: cx, x2: cx, y1: pad.t, y2: root._scale.h - pad.b }).forEach(([k, v]) => cross.setAttribute(k, v));
+    cross.style.display = '';
+    tip.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'muted'; head.textContent = time(best.time);
+    tip.appendChild(head);
+    for (const s of series) {
+      const row = document.createElement('div');
+      row.innerHTML = `<i style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;background:var(${s.color})"></i>`;
+      row.append(`${s.name}: ${full(s.value(best))}`);
+      tip.appendChild(row);
+    }
+    tip.style.display = 'block';
+    const left = cx + 12 + tip.offsetWidth > w ? cx - 12 - tip.offsetWidth : cx + 12;
+    tip.style.left = (left + svg.offsetLeft) + 'px';
+    tip.style.top = (svg.offsetTop + 8) + 'px';
+  });
+  svg.addEventListener('mouseleave', () => {
+    tip.style.display = 'none';
+    const cross = svg.querySelector('#' + root.id + '-cross');
+    if (cross) cross.style.display = 'none';
+  });
+  return { draw };
+}
+
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+// ---- live stats over server-sent events ----
+const opsChart = lineChart(document.getElementById('c-ops'), [{ name: 'Ops / sec', color: '--series-1', value: d => d.opsPerSec }]);
+const keysChart = lineChart(document.getElementById('c-keys'), [
+  { name: 'All keys', color: '--series-1', value: d => d.keys, labelNudge: -6 },
+  { name: 'With a TTL', color: '--series-2', value: d => d.keysWithTtl, labelNudge: 8 },
+]);
+const expiredChart = lineChart(document.getElementById('c-expired'), [{ name: 'Expired / sec', color: '--series-1', value: d => d.expiredPerSec }]);
+const snapshots = [];
+
+function redraw() {
+  opsChart.draw(snapshots);
+  keysChart.draw(snapshots);
+  expiredChart.draw(snapshots.slice(1));
+}
+
+const source = new EventSource('/api/stream');
+source.onopen = () => document.getElementById('status').textContent = 'live';
+source.onerror = () => document.getElementById('status').textContent = 'disconnected — retrying…';
+source.onmessage = e => {
+  const s = JSON.parse(e.data);
+  const prev = snapshots[snapshots.length - 1];
+  s.expiredPerSec = prev ? Math.max(0, s.expiredKeys - prev.expiredKeys) : 0;
+  snapshots.push(s);
+  if (snapshots.length > 120) snapshots.shift();
+  document.getElementById('t-ops').textContent = full(s.opsPerSec);
+  document.getElementById('t-clients').textContent = full(s.connectedClients);
+  document.getElementById('t-keys').textContent = full(s.keys);
+  document.getElementById('t-ttl').textContent = full(s.keysWithTtl);
+  document.getElementById('t-expired').textContent = full(s.expiredKeys);
+  document.getElementById('t-heap').textContent = mb(s.heapUsedBytes);
+  redraw();
+};
+window.addEventListener('resize', redraw);
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', redraw);
+
+// ---- key browser: one SCAN step per click, like redis-cli --scan does it ----
+let cursor = '0';
+let shown = 0;
+async function scan(fresh) {
+  if (fresh) { cursor = '0'; shown = 0; document.getElementById('rows').innerHTML = ''; }
+  const pattern = document.getElementById('pattern').value || '*';
+  const type = document.getElementById('type').value;
+  // keep stepping until a screenful turns up or the scan finishes - a sparse pattern can give
+  // empty pages, which is normal for SCAN
+  let found = 0, steps = 0;
+  do {
+    const q = new URLSearchParams({ pattern, cursor, count: 1000 });
+    if (type) q.set('type', type);
+    const page = await (await fetch('/api/keys?' + q)).json();
+    cursor = page.cursor;
+    for (const k of page.keys) addRow(k);
+    found += page.keys.length;
+    steps++;
+  } while (cursor !== '0' && found < 50 && steps < 50);
+  shown += found;
+  document.getElementById('more').disabled = cursor === '0';
+  document.getElementById('scan-note').textContent = cursor === '0' ? `${shown} keys, scan complete` : `${shown} keys so far`;
+}
+
+function addRow(k) {
+  const tr = document.createElement('tr');
+  const name = document.createElement('td');
+  name.className = 'mono';
+  name.appendChild(cell(k.key));
+  const type = document.createElement('td');
+  type.textContent = k.type;
+  const ttl = document.createElement('td');
+  ttl.textContent = k.ttl < 0 ? '—' : k.ttl + 's';
+  tr.append(name, type, ttl);
+  tr.onclick = () => {
+    document.querySelectorAll('#rows tr.selected').forEach(r => r.classList.remove('selected'));
+    tr.classList.add('selected');
+    inspect(k.key);
+  };
+  document.getElementById('rows').appendChild(tr);
+}
+
+// keys go back to the server as raw bytes, percent-encoded one by one
+function keyParam(k) {
+  const bytes = typeof k === 'object' ? Uint8Array.from(atob(k.base64), c => c.charCodeAt(0)) : new TextEncoder().encode(k);
+  return Array.from(bytes, b => '%' + b.toString(16).padStart(2, '0')).join('');
+}
+
+async function inspect(k) {
+  const box = document.getElementById('inspector');
+  const res = await fetch('/api/key?key=' + keyParam(k));
+  box.className = '';
+  box.innerHTML = '';
+  if (res.status === 404) { box.className = 'muted'; box.textContent = 'That key is gone — expired or deleted since the scan.'; return; }
+  const v = await res.json();
+  const head = document.createElement('div');
+  head.className = 'muted';
+  head.style.marginBottom = '8px';
+  head.append(`${v.type} · ${v.length.toLocaleString()} ${v.type === 'string' ? 'bytes' : 'items'} · TTL ${v.ttl < 0 ? 'none' : v.ttl + 's'}`
+              + (v.truncated ? ' · showing the first ' + (v.type === 'string' ? '4 KB' : '100') : ''));
+  box.appendChild(head);
+  if (v.type === 'string') {
+    const pre = document.createElement('pre');
+    pre.appendChild(cell(v.value));
+    box.appendChild(pre);
+    return;
+  }
+  const table = document.createElement('table');
+  const heads = { list: ['#', 'Item'], set: ['#', 'Member'], hash: ['Field', 'Value'], zset: ['Member', 'Score'] }[v.type];
+  table.innerHTML = `<thead><tr><th>${heads[0]}</th><th>${heads[1]}</th></tr></thead>`;
+  const body = document.createElement('tbody');
+  v.value.forEach((item, i) => {
+    const tr = document.createElement('tr');
+    tr.style.cursor = 'default';
+    const a = document.createElement('td'), b = document.createElement('td');
+    a.className = b.className = 'mono';
+    if (Array.isArray(item)) { a.appendChild(cell(item[0])); b.appendChild(cell(item[1])); }
+    else { a.textContent = i; b.appendChild(cell(item)); }
+    tr.append(a, b);
+    body.appendChild(tr);
+  });
+  table.appendChild(body);
+  box.appendChild(table);
+}
+
+document.getElementById('search').onclick = () => scan(true);
+document.getElementById('more').onclick = () => scan(false);
+document.getElementById('pattern').addEventListener('keydown', e => { if (e.key === 'Enter') scan(true); });
+scan(true);
+</script>
+</body>
+</html>

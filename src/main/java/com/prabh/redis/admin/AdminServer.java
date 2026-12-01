@@ -23,7 +23,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 
 // read-only HTTP window onto the server. writes go through RESP, where they belong.
 // rule for everything in here: never do work proportional to the size of the keyspace
@@ -32,10 +38,22 @@ public class AdminServer {
     static final int MAX_ITEMS = 100;
     static final int MAX_STRING_BYTES = 4096;
     static final int MAX_SCAN_COUNT = 1000;
+    // two minutes of once-a-second snapshots, so a freshly opened page has a history to draw
+    static final int HISTORY = 120;
 
     private final HttpServer http;
     private final Keyspace keyspace;
     private final Stats stats;
+
+    // the last HISTORY snapshots and a running count of how many there have ever been, so each
+    // stream knows which ones it hasn't sent yet. guarded by historyLock - a lock and condition, not
+    // synchronized/wait, because every open page parks a virtual thread here (same reason as Keyspace)
+    private final ArrayDeque<String> history = new ArrayDeque<>();
+    private long snapshotsTaken;
+    private final ReentrantLock historyLock = new ReentrantLock();
+    private final Condition newSnapshot = historyLock.newCondition();
+    private final ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor(
+            runnable -> Thread.ofPlatform().daemon().name("admin-sampler").unstarted(runnable));
 
     public AdminServer(int port, Keyspace keyspace, Stats stats) throws IOException {
         this.keyspace = keyspace;
@@ -45,14 +63,99 @@ public class AdminServer {
         http.createContext("/api/stats", this::stats);
         http.createContext("/api/keys", this::keys);
         http.createContext("/api/key", this::key);
+        http.createContext("/api/stream", this::stream);
+        http.createContext("/", this::page);
     }
 
     public void start() {
+        sampler.scheduleAtFixedRate(this::takeSnapshot, 0, 1, TimeUnit.SECONDS);
         http.start();
     }
 
     public void stop() {
+        sampler.shutdownNow();
         http.stop(0);
+    }
+
+    int historySize() {
+        historyLock.lock();
+        try {
+            return history.size();
+        } finally {
+            historyLock.unlock();
+        }
+    }
+
+    void takeSnapshot() {
+        String json = statsJson();
+        historyLock.lock();
+        try {
+            history.addLast(json);
+            if (history.size() > HISTORY) {
+                history.removeFirst();
+            }
+            snapshotsTaken++;
+            newSnapshot.signalAll();
+        } finally {
+            historyLock.unlock();
+        }
+    }
+
+    // GET /api/stream - server-sent events: the history first, then one snapshot a second until the
+    // browser goes away. each stream is its own virtual thread, parked between snapshots
+    private void stream(HttpExchange exchange) throws IOException {
+        exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
+        exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+        exchange.sendResponseHeaders(200, 0);
+        long sent;
+        String[] backlog;
+        historyLock.lock();
+        try {
+            backlog = history.toArray(new String[0]);
+            sent = snapshotsTaken;
+        } finally {
+            historyLock.unlock();
+        }
+        try (OutputStream out = exchange.getResponseBody()) {
+            for (String json : backlog) {
+                out.write(("data: " + json + "\n\n").getBytes(StandardCharsets.UTF_8));
+            }
+            out.flush();
+            while (true) {
+                String json;
+                historyLock.lock();
+                try {
+                    while (snapshotsTaken == sent) {
+                        newSnapshot.await();
+                    }
+                    sent = snapshotsTaken;
+                    json = history.peekLast();
+                } finally {
+                    historyLock.unlock();
+                }
+                out.write(("data: " + json + "\n\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+        } catch (IOException | InterruptedException e) {
+            // the page was closed - that's the normal way a stream ends
+        }
+    }
+
+    // GET / - the dashboard, one static file from the classpath
+    private void page(HttpExchange exchange) throws IOException {
+        if (!exchange.getRequestURI().getPath().equals("/")) {
+            sendJson(exchange, 404, "{\"error\":\"not found\"}");
+            return;
+        }
+        byte[] body;
+        try (InputStream in = AdminServer.class.getResourceAsStream("/dashboard/index.html")) {
+            body = in.readAllBytes();
+        }
+        exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+        exchange.sendResponseHeaders(200, body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
     }
 
     public int port() {
@@ -71,7 +174,8 @@ public class AdminServer {
             keyspace.lock().unlock();
         }
         Runtime rt = Runtime.getRuntime();
-        return "{\"uptimeSeconds\":" + stats.uptimeSeconds()
+        return "{\"time\":" + System.currentTimeMillis()
+                + ",\"uptimeSeconds\":" + stats.uptimeSeconds()
                 + ",\"connectedClients\":" + stats.connectedClients()
                 + ",\"commandsProcessed\":" + stats.commandsProcessed()
                 + ",\"opsPerSec\":" + stats.opsPerSec()

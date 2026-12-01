@@ -191,4 +191,57 @@ class AdminServerTest {
         assertEquals(404, get("/api/key?key=nope").statusCode());
         assertEquals(400, get("/api/key").statusCode());
     }
+
+    // ---- /api/stream and the page ----
+
+    @Test
+    void streamSendsTheHistoryThenEachNewSnapshot() throws Exception {
+        admin.takeSnapshot();
+        run("SET", "a", "1");
+        try (java.net.Socket socket = new java.net.Socket("localhost", admin.port())) {
+            socket.getOutputStream().write("GET /api/stream HTTP/1.1\r\nHost: x\r\n\r\n".getBytes());
+            java.io.BufferedReader in = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream()));
+            socket.setSoTimeout(5000);
+            assertEquals("HTTP/1.1 200 OK", in.readLine());
+            String line;
+            boolean eventStream = false;
+            while (!(line = in.readLine()).isEmpty()) {
+                eventStream |= line.equalsIgnoreCase("Content-Type: text/event-stream; charset=utf-8");
+            }
+            assertTrue(eventStream);
+            // the history comes first (the background sampler may have added to it too), then the
+            // snapshot taken after the SET, which is the first one to see the key
+            java.util.List<String> events = new java.util.ArrayList<>();
+            admin.takeSnapshot();
+            while (events.isEmpty() || !events.get(events.size() - 1).contains("\"keys\":1")) {
+                line = in.readLine();
+                if (line.startsWith("data: ")) {
+                    events.add(line.substring(6));
+                }
+                assertTrue(events.size() < 10, events.toString());
+            }
+            assertTrue(events.get(0).startsWith("{\"time\":"), events.get(0));
+            assertTrue(events.get(0).contains("\"keys\":0"), "history from before the SET comes first");
+        }
+    }
+
+    @Test
+    void historyKeepsTheLastTwoMinutes() {
+        for (int i = 0; i < AdminServer.HISTORY + 30; i++) {
+            admin.takeSnapshot();
+        }
+        // nothing to assert from outside except that a stream still opens fine; the cap itself is
+        // checked through the backlog size
+        assertTrue(admin.historySize() <= AdminServer.HISTORY);
+    }
+
+    @Test
+    void servesTheDashboardPage() throws Exception {
+        HttpResponse<String> page = get("/");
+        assertEquals(200, page.statusCode());
+        assertTrue(page.headers().firstValue("Content-Type").orElseThrow().startsWith("text/html"));
+        assertTrue(page.body().contains("<title>redis-java dashboard</title>"));
+        assertTrue(page.body().contains("new EventSource('/api/stream')"));
+        assertEquals(404, get("/nope").statusCode());
+    }
 }

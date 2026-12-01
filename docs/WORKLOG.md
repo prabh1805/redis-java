@@ -81,7 +81,11 @@ bytes) is compared on a raw socket, byte for byte.
   300-trial property test that mutates the keyspace between every batch.
   Measured on 1M keys: `KEYS *` stalls other clients 663 ms, a full `SCAN`
   iteration at most 8 ms.
-- Test suite: 494 JUnit 5 tests, all green (as of RJ-39).
+- Built a live dashboard with no framework: server-sent events from the JDK
+  `HttpServer` (each open page parks a virtual thread on a lock condition),
+  hand-drawn SVG charts with hover tooltips, a SCAN-based key browser and a
+  binary-safe value inspector.
+- Test suite: 497 JUnit 5 tests, all green (as of RJ-40).
 
 ---
 
@@ -946,3 +950,84 @@ writes replies after the command finishes.
 
 **Checked:** `mvn clean test` — 494 tests; live `curl` of both endpoints and
 `redis-cli SCAN`.
+
+### RJ-40 — `/api/stream` and the dashboard page (verification pending)
+
+*2026-12-01 · ticket left In Progress*
+
+**Server side.**
+- A 1 Hz sampler keeps the last 120 stats snapshots (two minutes), so a page
+  opened now has a history to draw immediately.
+- `GET /api/stream` — server-sent events: the history first, then each new
+  snapshot as it's taken. Every open page is a virtual thread parked on a
+  `ReentrantLock` condition between snapshots — not `synchronized`/`wait`,
+  which would pin a carrier thread per open page on a Java 21 runtime (the same
+  reasoning as the keyspace lock).
+- `GET /` serves the page from the classpath (`src/main/resources/dashboard/`).
+- Snapshots gained a `time` field (unix ms) for the chart's x-axis.
+
+**The page** (`dashboard/index.html`, one file, plain HTML/CSS/JS):
+- Stat tiles: ops/sec, clients, keys, keys with a TTL, expired total, heap.
+- Three charts, one unit each (no dual axes): ops/sec; key count — all keys and
+  keys with a TTL, two series with a legend *and* direct end-of-line labels;
+  keys expired per second, where expiry waves show up.
+- Hand-drawn SVG: 2 px lines, recessive grid, hover crosshair + tooltip.
+  Colours from the data-viz skill's validated reference palette (blue / orange,
+  separate dark-mode steps); the validator passed both modes, with a contrast
+  warning on light-mode orange that the direct labels satisfy.
+- Key browser: pattern + type filter, steps the SCAN cursor until a screenful
+  turns up (sparse patterns give empty pages — normal for SCAN), "More" to
+  continue. Click a key → value inspector by type, with "binary: hex…" for
+  non-UTF-8 data. Keys go back to the server percent-encoded byte by byte.
+
+**Checked so far:** 497 tests (stream: history then live snapshots over a raw
+socket; history cap; page served; 404 elsewhere); the page's script parses
+(`node --check`); `redis-cli --pipe` of 300k keys loaded cleanly.
+
+**Not yet checked — the ticket's "done when":** watching expiry waves live in a
+browser. A run with three waves (100k keys each, TTLs 5/10/15 s) was cut short:
+the stream showed wave 1 starting to be collected (~300 keys/s in the first
+seconds — the slow start of the 25% stop rule again), then nothing for ~17
+minutes, then everything gone. macOS's power log shows the laptop woke from
+sleep at 15:26:37, so the gap was the machine sleeping, not the server. (A sleep
+like that may also explain the unexplained 90 s stall in RJ-36; unconfirmed.)
+
+---
+
+## Resume here (paused 2026-12-01)
+
+**Done today:** phases 2 and 3 complete; RJ-37 (inline protocol); phase 4's
+RJ-38 and RJ-39 Done; RJ-40 built and committed, ticket still In Progress.
+
+**Next steps, in order:**
+
+1. **Finish RJ-40.** Start the server, open `http://localhost:8080`, load the
+   three expiry waves (script below) and watch the "Keys expired / sec" chart
+   show them. Check the key browser and inspector by hand, in light and dark
+   mode. Then mark RJ-40 Done and tick phase 4 in PHASES.md.
+   ```
+   python3 - <<'PY' | redis-cli --pipe
+   import sys
+   out = sys.stdout.buffer
+   for wave, ttl in enumerate([b"5", b"10", b"15"]):
+       for i in range(100_000):
+           k = b"wave%d:%06d" % (wave, i)
+           out.write(b"*4\r\n$5\r\nSETEX\r\n$%d\r\n%s\r\n$%d\r\n%s\r\n$1\r\nv\r\n" % (len(k), k, len(ttl), ttl))
+   PY
+   ```
+   Keep the laptop awake during measurements (`caffeinate -dims` in another tab).
+2. **Phase 5 — persistence** (epic RJ-5): AOF with `always` / `everysec` / `no`,
+   replay on startup, rewrite, then a stop-the-world snapshot in our own simple
+   format (decided: not RDB); `kill -9` loss per policy and ops/sec per policy.
+3. **Phase 6 — concurrency experiment** (RJ-6): NIO single-threaded event loop
+   beside virtual threads, benchmarked at 1/10/50/200/1000 connections. Fold in
+   **RJ-29** (grow bulk buffers as bytes arrive) and writing big replies after
+   the command finishes (the `KEYS` finding in RJ-39).
+4. **Phase 7 — replication** (RJ-7), our own format, master → replica.
+5. **Phase 8 — measure and write up** (RJ-8): README, results table, profile the
+   gap; revisit expiry reclaim (10% stop rule and/or fast cycles — wave 1 above
+   was collected at only ~300 keys/s).
+
+Decisions already made by the user: create 2–4 tickets per phase as each starts
+(no need to ask again); our own snapshot/replication format, not RDB; open items
+handled at Claude's judgement (as listed above).

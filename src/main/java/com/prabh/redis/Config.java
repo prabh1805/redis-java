@@ -20,7 +20,8 @@ public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsyn
         boolean appendOnly = false;
         Aof.Fsync fsync = Aof.Fsync.EVERYSEC;
         Path dir = Path.of(".");
-        Io io = Io.THREADS;
+        // the event loop won or tied at every connection count in RJ-46, so it's the default
+        Io io = Io.EVENTLOOP;
         for (int i = 0; i < args.length; i++) {
             String name = args[i];
             if (i + 1 >= args.length) {

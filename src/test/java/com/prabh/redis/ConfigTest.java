@@ -16,7 +16,7 @@ class ConfigTest {
         assertEquals(8080, c.adminPort());
         assertFalse(c.appendOnly());
         assertEquals(Aof.Fsync.EVERYSEC, c.fsync());
-        assertEquals(Config.Io.THREADS, c.io());
+        assertEquals(Config.Io.EVENTLOOP, c.io());
     }
 
     @Test

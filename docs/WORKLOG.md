@@ -106,7 +106,13 @@ bytes) is compared on a raw socket, byte for byte.
   commit falls out of the loop (one fsync per pass), replies are written
   non-blocking after the command — which cut the `KEYS *` stall on 1M keys from
   663 ms to 127 ms.
-- Test suite: 542 JUnit 5 tests, all green (as of RJ-45).
+- Ran the concurrency experiment (120 measurements: 3 servers × 5 connection
+  counts × GET/SET × pipelining, twice): the event loop matched or beat virtual
+  threads everywhere — 1.0–1.6M pipelined ops/s vs 0.4–0.6M, p99 at 1,000
+  connections 28 ms vs 55–124 ms — and explained why (a single lock gives
+  threads overhead without parallelism). Found and fixed a hang at 1,000
+  connections caused by Java's default accept backlog of 50.
+- Test suite: 542 JUnit 5 tests, all green (as of RJ-46, phase 6 complete).
 
 ---
 
@@ -1341,6 +1347,119 @@ that has to go out through partial writes arrives whole; a protocol error is
 answered and then the connection closes, and the server keeps serving others;
 a client dying mid-command hurts nobody; under `fsync always`, 10 clients ×
 30 acknowledged writes all replay from the log.
+
+### RJ-46 — the experiment: virtual threads vs the event loop
+
+*2026-12-01*
+
+**Setup.** `redis-benchmark -t set,get -r 100000` against `--io threads`,
+`--io eventloop` and real Redis 8.10.3 (the control) at 1 / 10 / 50 / 200 /
+1,000 connections, without pipelining (`-P 1`) and with 16 requests per round
+trip (`-P 16`); 200k requests per run (50k for the single-connection
+unpipelined case); the whole matrix twice — 120 measurements. Same laptop
+(Apple Silicon, 8 GB), `caffeinate` on, nothing else running. Cells show the
+range over the two passes.
+
+**A bug found first.** The first pass hung for 50 minutes at 1,000 connections
+on the thread model. A thread dump showed 993 server threads all idle, waiting
+to read — only 993 of 1,000 connections had ever been established.
+`new ServerSocket(port)` uses Java's default accept backlog of **50**; with 1,000
+clients connecting at once the kernel dropped the overflow and `redis-benchmark`
+waited forever for the missing 7. Now 511, Redis's `tcp-backlog` (the event loop
+already used 511).
+
+**GET, no pipelining** — ops/sec, p99:
+
+| conns | threads | event loop | real Redis |
+|---|---|---|---|
+| 1 | 38k · 0.04 ms | 45–52k · 0.03 ms | 7–13k · 0.12–0.66 ms |
+| 10 | 89–140k · 0.10–0.22 | 138–162k · 0.06–0.23 | 54–62k · 0.29–0.40 |
+| 50 | 125–131k · 0.63–1.46 | 156–163k · 0.36–0.62 | 121–157k · 0.78–0.84 |
+| 200 | 101–135k · 2.2–4.5 | 122–166k · 0.9–4.9 | 139k · 2.3–5.3 |
+| 1000 | 88–138k · 10–18 | 142–174k · 7.2–9.7 | 144–168k · 9.7–12.8 |
+
+**GET, 16 pipelined:**
+
+| conns | threads | event loop | real Redis |
+|---|---|---|---|
+| 1 | 265–280k · 0.04–0.06 | 530–628k · 0.03–0.04 | 162–164k · 0.25–0.29 |
+| 10 | 514–579k · 0.24–0.49 | 1.06–1.61M · 0.13–0.54 | 653k · 0.51–0.59 |
+| 50 | 402–568k · 1.9–5.4 | 1.26–1.57M · 0.53–1.57 | 0.99–1.28M · 0.99–1.68 |
+| 200 | 431–602k · 7.8–12.6 | 0.57–1.32M · 5.9–18.8 | 1.15–1.20M · 7.4–14.0 |
+| 1000 | 510–561k · 55–124 | 1.16–1.18M · 27–30 | 1.38–1.47M · 23–26 |
+
+**SET, no pipelining:**
+
+| conns | threads | event loop | real Redis |
+|---|---|---|---|
+| 1 | 33–35k · 0.06 | 42–44k · 0.04 | 11k · 0.27–0.28 |
+| 10 | 114–132k · 0.14–0.21 | 162–174k · 0.08–0.09 | 55–60k · 0.31–0.36 |
+| 50 | 132–143k · 0.73–0.89 | 128–162k · 0.19–1.44 | 123–160k · 0.53–0.71 |
+| 200 | 107–120k · 3.0–4.2 | 84–168k · 0.9–12.7 | 136–151k · 2.9–3.7 |
+| 1000 | 75–135k · 9.3–29.8 | 109–172k · 7.1–25.7 | 149–163k · 9.7–13.2 |
+
+**SET, 16 pipelined:**
+
+| conns | threads | event loop | real Redis |
+|---|---|---|---|
+| 1 | 253–255k · 0.04–0.06 | 510–526k · 0.05 | 76–139k · 0.37–0.79 |
+| 10 | 569–619k · 0.26–0.27 | 1.04–1.59M · 0.14–0.49 | 573–623k · 0.33–0.34 |
+| 50 | 405–581k · 1.5–7.3 | 1.32–1.61M · 0.52–1.53 | 617–985k · 0.92–5.3 |
+| 200 | 380–597k · 7.9–16.6 | 0.57–1.61M · 5.4–78 | 816–952k · 5.6–6.2 |
+| 1000 | 506–544k · 28–126 | 1.18–1.41M · 20 | 1.16M · 28–29 |
+
+**`fsync always`** (SET, AOF on, 10k requests, 2 runs each):
+
+| conns | threads | event loop |
+|---|---|---|
+| 1 | 333–342/s | 329–342/s |
+| 50 | 8.7–9.0k/s | 8.8k/s |
+| 200 | 17.9–19.2k/s · p99 41 ms | 21.7–27.2k/s · p99 27–29 ms |
+
+**What it says.**
+
+1. **There is no crossover on this workload: the event loop matches or beats
+   virtual threads at every connection count.** The thread model won a single
+   run twice (SET at 50 and 200, unpipelined) but lost the other pass of the
+   same cells and every other comparison.
+2. **Why threads don't win — the lock.** Every command runs under the one
+   keyspace lock (RJ-22), so virtual threads never execute commands in
+   parallel; all they add is a wake-up, a lock hand-off and separate read and
+   write syscalls per command. The loop reads a socket's whole batch in one
+   syscall, runs it, and writes all the replies in one more.
+3. **Pipelining shows it most clearly:** 2–3× (1.0–1.6M vs 0.4–0.6M ops/s),
+   because the loop's per-batch costs are shared by 16 requests while the
+   thread model still hands the lock over per command.
+4. **Tail latency at 1,000 connections** is where threads hurt most: p99
+   55–124 ms pipelined vs 27–30 ms — the scheduler deciding which of 1,000
+   runnable threads gets the lock next.
+5. **With `fsync always` the disk decides** and the models tie until 200
+   connections, where the loop's one-fsync-per-pass gets bigger batches
+   (22–27k vs 18–19k SET/s).
+6. **When would threads win?** Only if commands could run in parallel — which
+   needs finer-grained locking (per key or per shard) and gives up Redis's
+   "each command runs alone" guarantee. Redis's answer is the same: one thread
+   for commands, extra threads only for I/O (`io-threads`).
+
+The event loop is now the default (`--io eventloop`); `--io threads` stays for
+comparison.
+
+**About the real-Redis column — read with care.** Real Redis is slower than
+ours at 1–10 connections (7–13k at one connection, p99 up to 0.66 ms) and only
+draws level from 50. Possible causes include Redis's own client handling on
+macOS; this wasn't investigated, and it isn't evidence of being "faster than
+Redis" — at high connection counts Redis keeps the better tail latency for
+unpipelined traffic. Phase 8 profiles the gap properly.
+
+---
+
+## Phase 6 summary
+
+Two I/O models behind one switch, sharing one decoder (which also fixed the
+RJ-29 memory bug), one command layer and one persistence layer — and an
+experiment with a result: on this workload the single-threaded event loop wins
+or ties everywhere, for a reason that can be stated (a global lock leaves threads
+all overhead, no parallelism). The event loop is the default.
 
 ---
 

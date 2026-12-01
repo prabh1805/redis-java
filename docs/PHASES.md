@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1–5 done. Phase 6 in progress — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1–6 done. Phase 7 next — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -231,10 +231,16 @@ to ~9k SET/s. Rewrite and snapshot pauses measured (no fork in Java).
 - [x] Incremental RESP decoder shared by both models — also fixes RJ-29 (RJ-44)
 - [x] Single-threaded NIO event loop as an alternative to virtual threads (RJ-45)
 - [x] A switch to run either: `--io threads|eventloop` (RJ-45)
-- [ ] Same `redis-benchmark` against both, at 1 / 10 / 50 / 200 / 1000 connections (RJ-46)
+- [x] Same `redis-benchmark` against both, at 1 / 10 / 50 / 200 / 1000 connections (RJ-46)
 
 **Done when:** there's a table of ops/sec and p99 for both models at several
 connection counts, and an explanation of where the crossover is and why.
+
+✅ 2026-12-01: 120 measurements (WORKLOG, RJ-46). Finding: there is no crossover
+on this workload — the event loop matches or beats virtual threads at every
+connection count, by 2–3× once requests are pipelined. Why: commands run under
+one lock either way, so threads add wakeups and lock hand-offs but no
+parallelism. The event loop is now the default.
 
 This is the strongest interview material in the project — an experiment with a
 result, not a preference.

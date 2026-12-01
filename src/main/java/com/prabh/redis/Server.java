@@ -72,7 +72,9 @@ public class Server {
     ServerSocket serverSocket;
 
     public Server(int port) throws IOException {
-        serverSocket = new ServerSocket(port);
+        // 511 like redis's tcp-backlog. java's default is 50: with 1000 clients connecting at once the
+        // kernel dropped the overflow and redis-benchmark sat waiting forever (found in RJ-46)
+        serverSocket = new ServerSocket(port, 511);
     }
 
     public Socket acceptClient() throws IOException {

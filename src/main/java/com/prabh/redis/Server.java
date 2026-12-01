@@ -2,6 +2,7 @@ package com.prabh.redis;
 
 import com.prabh.redis.admin.AdminServer;
 import com.prabh.redis.admin.Stats;
+import com.prabh.redis.command.Command;
 import com.prabh.redis.command.CommandHandler;
 import com.prabh.redis.command.CommandRegistry;
 import com.prabh.redis.command.connection.EchoCommand;
@@ -41,6 +42,8 @@ import com.prabh.redis.command.zset.ZscoreCommand;
 import com.prabh.redis.net.ByteReader;
 import com.prabh.redis.persistence.Aof;
 import com.prabh.redis.persistence.AofLoader;
+import com.prabh.redis.persistence.AofRewriter;
+import com.prabh.redis.command.server.BgrewriteaofCommand;
 import com.prabh.redis.protocol.ProtocolException;
 import com.prabh.redis.protocol.RespParser;
 import com.prabh.redis.protocol.RespWriter;
@@ -56,6 +59,7 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 
 public class Server {
@@ -73,7 +77,7 @@ public class Server {
         Config config = Config.parse(args);
         Server server = new Server(config.port());
         Keyspace keyspace = new Keyspace();
-        CommandRegistry commandRegistry = new CommandRegistry(List.of(
+        List<Command> commands = new ArrayList<>(List.of(
                 new PingCommand(), new EchoCommand(),
                 new DelCommand(), new ExistsCommand(), new TypeCommand(),
                 new ExpireCommand(), new TtlCommand(), new PersistCommand(), new PexpireatCommand(), new DbsizeCommand(),
@@ -86,19 +90,23 @@ public class Server {
                 new ZaddCommand(), new ZscoreCommand(), new ZrangeCommand(), new ZrangebyscoreCommand(),
                 new ZremCommand()
         ));
+        CommandRegistry replayRegistry = new CommandRegistry(commands);
 
         Aof aof = null;
         if (config.appendOnly()) {
             Path aofPath = config.dir().resolve("appendonly.aof");
             long start = System.nanoTime();
             // replay without logging: these commands are already in the file
-            CommandHandler replay = new CommandHandler(new RespWriter(OutputStream.nullOutputStream()), keyspace, commandRegistry);
-            long commands = AofLoader.load(aofPath, replay);
-            System.out.printf("aof: replayed %d commands in %d ms, %d keys%n", commands,
+            CommandHandler replay = new CommandHandler(new RespWriter(OutputStream.nullOutputStream()), keyspace, replayRegistry);
+            long replayed = AofLoader.load(aofPath, replay);
+            System.out.printf("aof: replayed %d commands in %d ms, %d keys%n", replayed,
                     (System.nanoTime() - start) / 1_000_000, keyspace.size());
             aof = new Aof(aofPath, config.fsync());
         }
         Aof appendOnly = aof;
+        // server commands need the persistence objects, so they join the list once those exist
+        commands.add(new BgrewriteaofCommand(new AofRewriter(keyspace, aof, config.dir().resolve("appendonly.aof"))));
+        CommandRegistry commandRegistry = new CommandRegistry(commands);
         new ExpiryCollector(keyspace).start();
         Stats stats = new Stats();
         stats.start();

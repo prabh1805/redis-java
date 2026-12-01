@@ -91,7 +91,10 @@ bytes) is compared on a raw socket, byte for byte.
   fsync per batch, outside the lock) → 8,600–9,100 SET/s, and `no`/`everysec`
   up from 72–80k to 102–114k. 0 acknowledged writes lost across 9 `kill -9`
   runs under load; relative TTLs logged as absolute times so replays are exact.
-- Test suite: 516 JUnit 5 tests, all green (as of RJ-41).
+- AOF rewrite without `fork()`: freeze the dataset under the lock, write the
+  file in the background, buffer writes made meanwhile and swap atomically —
+  measured the price of no fork at 1M keys: a 241–250 ms pause vs Redis's 2 ms.
+- Test suite: 523 JUnit 5 tests, all green (as of RJ-42).
 
 ---
 
@@ -1112,6 +1115,55 @@ and failed writes not logged; absolute TTLs; replay reproduces all five types
 and expires TTLs at the right moment; truncated tail cut back; corrupt file
 refused; binary values; exact positions; 16 concurrent clients under `always`
 all in a file that replays to 800 keys).
+
+### RJ-42 — AOF rewrite: `BGREWRITEAOF`
+
+*2026-12-01*
+
+**The problem it solves:** the AOF records history, so it grows forever — 500
+SETs of one key are 500 lines. A rewrite replaces it with the fewest commands
+that rebuild the data as it is now.
+
+**How, without `fork()`.** Redis forks; the child writes the file from a
+copy-on-write view while the parent keeps serving. Java can't, so:
+
+1. **Freeze** (the pause): holding the keyspace lock, every live key is
+   serialized to commands in memory — `SET`; `RPUSH` / `HSET` / `SADD` / `ZADD`
+   64 items per command (Redis's `AOF_REWRITE_ITEMS_PER_CMD`); `PEXPIREAT` for
+   TTLs; expired keys left out — and at the same moment the AOF starts copying
+   every new append into a rewrite buffer. Same lock, same instant, so the frozen
+   data and the buffer meet exactly.
+2. **Write** (no lock): a background thread writes the frozen bytes to
+   `appendonly.aof.rewrite` and fsyncs it.
+3. **Swap** (AOF locks only, a few ms): the rewrite buffer goes on the end, fsync,
+   atomic rename over `appendonly.aof`, and appends carry on into the new file.
+   Writes still sitting in the group-commit buffer are already covered by the
+   new file, so their clients are released without a second write.
+
+Works with appendonly off too (it just writes a fresh file), like Redis. A
+second `BGREWRITEAOF` while one runs gets Redis's
+`ERR Background append only file rewriting already in progress`.
+
+**Measured at 1M keys** (data loaded twice, so 2M log entries; another client
+PINGing throughout):
+
+| | ours | real Redis 8.10.3 |
+|---|---|---|
+| Pause for every client | **241–250 ms** (the freeze) | **2 ms** (`latest_fork_usec`) |
+| Worst stall seen by another client | 243–253 ms | 13.5 ms |
+| Writing the file | 54–119 ms, off the lock | in the child process |
+| File size | 82 MB → 41 MB | — |
+
+That's the cost of not having `fork()`, as a number: a quarter of a second of
+total stop per million keys, where Redis pays 2 ms. RJ-43 measures the same
+freeze for snapshots and looks at whether copy-on-write is worth building.
+Restarting on the rewritten file replayed 1M commands in 344 ms.
+
+**Checked:** `mvn clean test` — 523 tests: all five types and TTLs survive a
+rewrite; 500 overwrites collapse to one line; 200-item list → 4 `RPUSH`es of
+up to 64; writes *between* freeze and swap and *after* the swap all survive
+(including a `DEL` of a key that was in the frozen data); expired keys left out;
+appendonly-off mode; the command's replies.
 
 ---
 

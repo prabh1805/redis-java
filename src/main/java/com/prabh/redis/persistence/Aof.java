@@ -31,14 +31,17 @@ public class Aof implements Closeable {
 
     private final Path path;
     private final Fsync fsync;
-    private final FileOutputStream file;
-    private final FileChannel channel;
+    // swapped for the new file when a rewrite finishes
+    private FileOutputStream file;
+    private FileChannel channel;
     private final ScheduledExecutorService syncer;
 
     // commands appended but not yet written. guarded by bufferLock, which is only ever held briefly
     private final ReentrantLock bufferLock = new ReentrantLock();
     private ByteArrayOutputStream pending = new ByteArrayOutputStream();
     private long appended;
+    // while a rewrite runs, every append is also copied here, to go on the end of the new file
+    private ByteArrayOutputStream rewriteBuffer;
 
     // one writer at a time. `durable` = how far the file is written (and fsynced, for ALWAYS)
     private final ReentrantLock writeLock = new ReentrantLock();
@@ -70,7 +73,11 @@ public class Aof implements Closeable {
         bufferLock.lock();
         try {
             for (List<byte[]> command : commands) {
-                pending.writeBytes(encode(command));
+                byte[] encoded = encode(command);
+                pending.writeBytes(encoded);
+                if (rewriteBuffer != null) {
+                    rewriteBuffer.writeBytes(encoded);
+                }
             }
             appended += pendingSizeDelta(commands);
             return appended;
@@ -109,6 +116,52 @@ public class Aof implements Closeable {
             durable = upTo;
         } finally {
             writeLock.unlock();
+        }
+    }
+
+    // rewrite step 1, called under the keyspace lock at the same moment the data is frozen: from
+    // here on, writes are kept for the new file too
+    public void startRewrite() {
+        bufferLock.lock();
+        try {
+            rewriteBuffer = new ByteArrayOutputStream();
+        } finally {
+            bufferLock.unlock();
+        }
+    }
+
+    // rewrite step 2: `newFile` holds the frozen data. put the writes since the freeze on its end,
+    // fsync it, swap it in over the old file, and carry on appending to it. both locks are held
+    // for this, so appends wait - usually a few milliseconds, the length of the writes since the freeze
+    public void finishRewrite(Path newFile) throws IOException {
+        writeLock.lock();
+        bufferLock.lock();
+        try {
+            try (FileOutputStream out = new FileOutputStream(newFile.toFile(), true)) {
+                rewriteBuffer.writeTo(out);
+                out.getChannel().force(false);
+            }
+            java.nio.file.Files.move(newFile, path, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            file.close();
+            file = new FileOutputStream(path.toFile(), true);
+            channel = file.getChannel();
+            // everything appended so far is in the new file now, written and fsynced
+            pending = new ByteArrayOutputStream();
+            durable = appended;
+            rewriteBuffer = null;
+        } finally {
+            bufferLock.unlock();
+            writeLock.unlock();
+        }
+    }
+
+    public void abortRewrite() {
+        bufferLock.lock();
+        try {
+            rewriteBuffer = null;
+        } finally {
+            bufferLock.unlock();
         }
     }
 

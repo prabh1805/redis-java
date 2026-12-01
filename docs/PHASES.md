@@ -200,7 +200,7 @@ a browser from the session.
 - [x] fsync policies: `always`, `everysec`, `no` — all three, benchmarked (RJ-41),
       with group commit
 - [x] Replay on startup (RJ-41)
-- [ ] AOF rewrite: compact to the minimal command set, buffering writes during the
+- [x] AOF rewrite: compact to the minimal command set, buffering writes during the
       rewrite (RJ-42)
 - [ ] Snapshots: stop-the-world first, measure the pause, then decide whether a
       copy-on-write approach is worth building (RJ-43)

@@ -1,5 +1,7 @@
 package com.prabh.redis.persistence;
 
+import com.prabh.redis.protocol.RespWriter;
+
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.FileOutputStream;
@@ -181,15 +183,24 @@ public class Aof implements Closeable {
         return size;
     }
 
+    // straight into an exactly-sized array: no String per header (RJ-51 profile)
     public static byte[] encode(List<byte[]> command) {
-        ByteArrayOutputStream buf = new ByteArrayOutputStream();
-        buf.writeBytes(("*" + command.size() + "\r\n").getBytes(StandardCharsets.US_ASCII));
+        byte[] out = new byte[(int) encodedLength(command)];
+        byte[] header = new byte[24];
+        int at = 0;
+        int len = RespWriter.header(header, '*', command.size());
+        System.arraycopy(header, 0, out, at, len);
+        at += len;
         for (byte[] arg : command) {
-            buf.writeBytes(("$" + arg.length + "\r\n").getBytes(StandardCharsets.US_ASCII));
-            buf.writeBytes(arg);
-            buf.writeBytes(new byte[]{'\r', '\n'});
+            len = RespWriter.header(header, '$', arg.length);
+            System.arraycopy(header, 0, out, at, len);
+            at += len;
+            System.arraycopy(arg, 0, out, at, arg.length);
+            at += arg.length;
+            out[at++] = '\r';
+            out[at++] = '\n';
         }
-        return buf.toByteArray();
+        return out;
     }
 
     private void syncQuietly() {

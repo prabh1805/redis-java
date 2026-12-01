@@ -38,8 +38,8 @@ class ExpiryCollectorTest {
         assertEquals(0, keyspace.size());
     }
 
-    // sampling never promises every dead key is gone: it stops once a sample is three-quarters
-    // alive. what it does promise is that dead keys can't pile up past roughly a quarter
+    // sampling never promises every dead key is gone: it stops once a sample is 90% alive.
+    // what it does promise is that dead keys can't pile up much past a tenth
     @Test
     void aMixLeavesAtMostAboutAQuarterDeadAndNeverTouchesLiveKeys() {
         Keyspace keyspace = keyspaceWith(6_000, 4_000);
@@ -50,7 +50,7 @@ class ExpiryCollectorTest {
         int deadLeft = keyspace.size() - 4_000;
         assertTrue(deadLeft >= 0);
         double deadShare = deadLeft / (double) keyspace.keysWithTtl();
-        assertTrue(deadShare < 0.30, "dead share " + deadShare);
+        assertTrue(deadShare < 0.15, "dead share " + deadShare);
         for (int i = 6_000; i < 10_000; i++) {
             assertTrue(keyspace.exists(new Key(("k" + i).getBytes())));
         }

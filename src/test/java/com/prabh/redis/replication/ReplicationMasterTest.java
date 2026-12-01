@@ -41,9 +41,22 @@ class ReplicationMasterTest {
         return wire.toString(StandardCharsets.ISO_8859_1);
     }
 
+    private ReplicaFeeder syncUnderLock(String replid, long offset) {
+        keyspace.lock().lock();
+        try {
+            return master.sync("r", replid, offset);
+        } finally {
+            keyspace.lock().unlock();
+        }
+    }
+
+    // like redis: no replica yet, no stream - writes aren't encoded for nobody (RJ-51 profile)
     @Test
-    void writesBecomeTheStreamAndMoveTheOffset() throws Exception {
+    void theStreamOnlyStartsWhenTheFirstReplicaArrives() throws Exception {
         assertEquals(40, master.replid().length());
+        run("SET", "k", "v");
+        assertEquals(0, master.offset());
+        syncUnderLock("?", -1);
         run("SET", "k", "v");
         assertEquals(27, master.offset());   // *3\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nv\r\n
         run("SET", "k", "v", "NX");          // syntax error - nothing happened, nothing sent
@@ -62,7 +75,8 @@ class ReplicationMasterTest {
         }
         run("SET", "b", "2");
         String wire = drain(feeder);
-        assertTrue(wire.startsWith("+FULLRESYNC " + master.replid() + " 27\r\n$"), wire);
+        // the first replica starts the stream, so its snapshot sits at offset 0
+        assertTrue(wire.startsWith("+FULLRESYNC " + master.replid() + " 0\r\n$"), wire);
         // the snapshot (with a) comes first, then only what happened after it (b)
         assertTrue(wire.contains("RJDB"));
         assertTrue(wire.endsWith("*3\r\n$3\r\nSET\r\n$1\r\nb\r\n$1\r\n2\r\n"), wire);
@@ -71,6 +85,7 @@ class ReplicationMasterTest {
 
     @Test
     void aReplicaThatWasHereRecentlyGetsOnlyWhatItMissed() throws Exception {
+        syncUnderLock("?", -1).stop();
         run("SET", "a", "1");
         long seen = master.offset();
         run("SET", "b", "2");

@@ -21,6 +21,9 @@ public final class ReplicationMaster {
 
     private String replid = newReplid();
     private long offset;
+    // like redis, the stream and its backlog only start when the first replica turns up. before
+    // that every write was being encoded for nobody - 15% of the CPU in the RJ-51 profile
+    private boolean streaming;
     private final Backlog backlog = new Backlog(BACKLOG_BYTES);
     private final List<ReplicaFeeder> replicas = new CopyOnWriteArrayList<>();
     private final Keyspace keyspace;
@@ -51,7 +54,7 @@ public final class ReplicationMaster {
 
     // a write went through. caller holds the keyspace lock
     public void propagate(List<List<byte[]>> entries) {
-        if (entries.isEmpty()) {
+        if (entries.isEmpty() || !streaming) {
             return;
         }
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -71,6 +74,7 @@ public final class ReplicationMaster {
     // feeder already has the opening reply queued and is registered, so nothing written after this
     // can slip past it
     public ReplicaFeeder sync(String address, String askedReplid, long askedOffset) {
+        streaming = true;
         byte[] missed = askedReplid.equals(replid) ? backlog.from(askedOffset) : null;
         ReplicaFeeder feeder;
         if (missed != null) {

@@ -286,8 +286,8 @@ median 41–46 KB at 6–8 MB/s of stream; full resync of 1M keys ≈ 1.1 s.
 - [x] Record: ops/sec (GET and SET), p50/p99/p99.9, memory per key (RJ-50); ops/sec
       per fsync policy (RJ-41), per concurrency model (RJ-46), snapshot pause
       (RJ-43), replica lag (RJ-49)
-- [ ] Profile where the gap against real Redis comes from — expect GC, object
-      headers, lack of zero-copy (RJ-51)
+- [x] Profile where the gap against real Redis comes from — expect GC, object
+      headers, lack of zero-copy (RJ-51) — and fix what the profile found
 - [ ] README with the design decisions, the results, and reproduction steps (RJ-52)
 
 **Done when:** someone else can clone the repo and reproduce the results table.

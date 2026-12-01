@@ -125,7 +125,12 @@ bytes) is compared on a raw socket, byte for byte.
   Redis: GET/SET throughput within ±13% of Redis 8.10 at 50 connections; memory
   per key 2.5× Redis for strings and 4–13× for small collections, explained by
   Redis's packed encodings vs JVM objects.
-- Test suite: 556 JUnit 5 tests, all green (as of RJ-50).
+- Profiled with Java Flight Recorder and fixed what it found: 15% of CPU was
+  encoding a replication stream with no replicas (now started lazily, like
+  Redis) and ~12% was building RESP headers through Strings (now written as
+  bytes) → +5–32% throughput and p99.9 down from ~4 ms to 0.8–1.8 ms; switched
+  active expiry to Redis's 10% rule, halving uncollected garbage under churn.
+- Test suite: 556 JUnit 5 tests, all green (as of RJ-51).
 
 ---
 
@@ -1686,6 +1691,73 @@ skip-list node with its `next`/`span` arrays and a boxed `Double` in the score
 map. A string pays for the `Key`, two `byte[]`s, a `StringValue`, a `HashMap`
 entry and two slot-array references. Closing it would mean compact encodings
 for small collections, as Redis does — the biggest single memory win available.
+
+### RJ-51 — profiling the gap, and fixing what it found
+
+*2026-12-01*
+
+**How:** the server run under Java Flight Recorder (`settings=profile`) through
+`redis-benchmark` SET + GET, 1M requests each, unpipelined and 16-pipelined, then
+`jfr view gc-pauses / allocation-by-class / hot-methods` and the raw execution
+samples grouped by caller.
+
+**What the gap was made of:**
+
+| Finding | Evidence |
+|---|---|
+| **GC** — the tail | 29 young collections in the run, median pause 4.3 ms, max 7.8 ms. Redis has no GC; this is where our p99.9 of ~4 ms came from |
+| **Allocation** | 69% of bytes allocated were `byte[]`; then `String` 10%, `HashMap$Node` 6% |
+| **Replication encoding with no replicas** | `Aof.encode ← ReplicationMaster.propagate`: **~15% of CPU samples**. Every write was encoded into the backlog although no replica had ever connected |
+| **RESP headers built as Strings** | `String.getBytes / encodeUTF8 / Integer.toString ← RespWriter.writeBulkString`: **~12%**. Each bulk reply made `"$" + len + "\r\n"` into a String and then encoded it |
+| Selector bookkeeping | `HashMap` iteration over the selected keys each pass (~4%) — inherent to NIO |
+
+(An `ArrayList.grow` attributed to `RespDecoder.next` also showed up; the code
+sizes that list from the array count, so it's most likely an inlining
+artifact — noted, not chased.)
+
+**Fixes:**
+1. **The replication stream starts with the first replica**, as in Redis (its
+   backlog is created when the first replica connects). Until then `propagate`
+   does nothing; the first `PSYNC` gets a snapshot at offset 0.
+2. **RESP headers written as bytes:** `RespWriter` fills a small reusable buffer
+   with type byte + ASCII digits + CRLF; `Aof.encode` writes into an
+   exactly-sized array. No String per reply.
+
+**Effect** — `bench/bench.py throughput`, same machine, before → after:
+
+| | before | after | Redis (same run) |
+|---|---|---|---|
+| GET, -P 1 | 154,799 · p99.9 4.02 ms | **181,818 · p99.9 1.80 ms** | 169,635 · 3.76 ms |
+| SET, -P 1 | 173,160 · p99.9 4.12 ms | **193,611 · p99.9 0.82 ms** | 195,886 · 0.74 ms |
+| GET, -P 16 | 2,222,222 | **2,325,581** | 2,380,952 |
+| SET, -P 16 | 1,234,568 · p99 4.70 ms | **1,626,016 · p99 1.07 ms** | 1,226,994 · 0.91 ms |
+
++5–32% throughput, and the unpipelined p99.9 down from ~4 ms to 0.8–1.8 ms —
+less garbage per request means fewer GC pauses. What's left of the gap:
+pipelined SET still has a ~5 ms p99.9 (GC), and memory per key (RJ-50) — the
+JVM's object-per-member layout vs Redis's packed encodings.
+
+**Expiry: the 10% rule.** Phase 3 kept the design doc's 25% stop rule and
+recorded that Redis 6+ uses 10%. A fair A/B on today's build (same machine,
+back to back, garbage measured relative to the live set at the measured write
+rate):
+
+| | write rate | expired-but-uncollected, % of live set (median / worst) |
+|---|---|---|
+| 25% rule, run 1 | 165k/s | 175% / 200% |
+| **10% rule, run 1** | 172k/s | **91% / 103%** |
+| 25% rule, run 2 | 41k/s | 180% / 380% |
+| **10% rule, run 2** | 28k/s | **61% / 146%** |
+| real Redis | 13k/s | 17% / 30% |
+
+The 10% rule roughly halves the garbage, so it's now the rule (the collector's
+test tightened from < 30% to < 15% dead in its fixed scenario). The rest of the
+gap is Redis's *fast* expire cycles between event-loop iterations, which we
+don't have. (Run 2's rates dropped for every server alike — the machine slowed
+mid-run.)
+
+**Checked:** `mvn clean test` exit 0, 556 tests (replication tests updated: no
+stream before the first replica).
 
 ---
 

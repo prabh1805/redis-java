@@ -29,7 +29,15 @@ bytes) is compared on a raw socket, byte for byte.
   dispatcher writes WRONGTYPE — placed *inside* command execution after
   confirming against real Redis that argument errors take precedence over type
   errors.
-- Test suite: 126 JUnit 5 tests, no sockets, all green (as of RJ-21).
+- Found a data race with `redis-benchmark` (50 clients × 100k LPUSH to one key
+  lost 2–4% of writes under thread-per-connection); fixed with a keyspace-wide
+  lock that gives every command Redis's atomicity, held only while the reply is
+  built in memory — 0 lost writes and ~143k LPUSH/s afterwards. A regression test
+  reproduces the loss when the lock is removed.
+- Implemented Redis lists (LPUSH/RPUSH/LPOP/RPOP with count/LRANGE/LLEN) with
+  replies byte-identical to Redis 8.10 across 45+ edge cases (negative and
+  out-of-range indices, start > stop, 64-bit overflow, strict integer parsing).
+- Test suite: 186 JUnit 5 tests, all green (as of RJ-22).
 
 ---
 
@@ -145,3 +153,86 @@ being repeated in every class:
 **Checked:** 126 tests green (array encoding incl. binary and empty items, the
 typed lookup, the handler turning the exception into the error); regression
 `redis-cli` replay of all existing commands identical to real Redis.
+
+### RJ-22 — lists, and the race that came with them
+
+*2026-12-01*
+
+**Commands** (`command/list/`): `LPUSH` `RPUSH` (-3), `LPOP` `RPOP` (-2, with
+Redis's optional count), `LRANGE` (4), `LLEN` (2). Operations live on
+`ListValue` — `pushLeft/Right`, `popLeft/Right`, `range`, `size` — so no command
+knows there's a `LinkedList` inside. `range` uses `listIterator(start)`, which
+walks in from whichever end is nearer.
+
+**Redis behaviour pinned by probing it first:**
+
+| Case | Real Redis |
+|---|---|
+| `LPOP missing` / `LPOP missing 2` / `LPOP missing 0` | `$-1` / `*-1` / `*-1` |
+| `RPOP l 0` on an existing list | `*0`, list untouched |
+| `LPOP l 100` on a 3-element list | all 3, key deleted |
+| `LPOP l -1`, `LPOP l x` | `ERR value is out of range, must be positive` |
+| `LPOP l 1 2` | arity error, even though arity is -2 |
+| `LRANGE l 3 1`, `-1 -3`, `7 10`, `1 -100` | `*0` |
+| `LRANGE l -100 100` | whole list (clamped) |
+| `LRANGE l LONG_MAX LONG_MIN` | `*0`, no overflow |
+| `LRANGE l 01 2`, `+2`, `" 1"`, `-0`, `1e2` | `ERR value is not an integer or out of range` |
+| List emptied by any pop | key deleted (`EXISTS` → 0) |
+
+Integer arguments go through `Arguments.parseLong`, a port of Redis's
+`string2ll` rules: `0`, or optional `-` then 1–9 then digits, within 64 bits.
+Accumulates negatively so `Long.MIN_VALUE` parses without overflow.
+
+**The race.** Strings never needed a lock: a `ConcurrentHashMap` put or get is
+atomic on its own. Lists are read-modify-write — look up the list, create it if
+missing, push — and the server runs one virtual thread per connection.
+Measured before fixing:
+
+```
+redis-benchmark -t lpush -n 100000 -c 50   (all to one key, "mylist")
+LLEN mylist → 95,635 / 96,705 / 98,049      expected 100,000  (2–4% lost)
+```
+
+Two failure modes: `LinkedList` isn't thread-safe, and two clients can both see
+the key missing, both create a list, and one overwrites the other. Per-key
+`computeIfAbsent` would fix the second but not compound operations like "pop,
+then delete the key if empty".
+
+**Fix:** one `ReentrantLock` on the keyspace, held by `CommandHandler` around
+`execute` — every command runs alone, which is exactly Redis's guarantee from
+its single thread. Details that mattered:
+- `ReentrantLock`, not `synchronized` — on a Java 21 runtime `synchronized`
+  pins the virtual thread to its carrier.
+- The socket stream is now a `BufferedOutputStream`, so a reply built under the
+  lock is only bytes in memory; the socket write happens at `flush()`, after
+  unlocking. A slow client can't hold the lock.
+- Arity and unknown-command errors are written without taking the lock.
+
+After: `LLEN` = 100,000 on every run. `KeyspaceLockTest` (32 virtual threads ×
+2,000 LPUSH) fails with the lock removed — checked — and passes with it.
+
+This is the "build B, then A" plan from DESIGN.md showing up early: thread per
+connection needs a lock to get the atomicity Redis gets for free. Phase 6
+measures what that lock costs against a single-threaded event loop.
+
+**Throughput snapshot** (`redis-benchmark -n 100000 -c 50 -q`, one run each,
+same laptop, real Redis 8.10.3):
+
+| | ours | real Redis |
+|---|---|---|
+| SET | 118k/s | 165k/s |
+| GET | 125k/s | 137k/s |
+| LPUSH | 142k/s | 115k/s |
+| LPOP | 151k/s | 145k/s |
+| LRANGE_100 | 75k/s | 73k/s |
+
+Single runs on a laptop — real Redis's own LPUSH moved between 115k and 169k
+across runs — so read this as "same order of magnitude", not a ranking.
+Proper numbers (repeated runs, p99, connection sweeps) are phase 6.
+
+**Checked:** 186 tests green (`ListValueTest` checks `range` directly against
+14 index cases from real Redis; `ListCommandsTest` covers every command, the
+empty-list cleanup, binary elements and WRONGTYPE on all six); a 46-command
+`redis-cli` session diffed identical to real Redis; 11 raw-socket cases
+(binary and empty elements, null vs empty arrays, 64-bit bounds)
+byte-identical.

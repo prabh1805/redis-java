@@ -6,6 +6,12 @@ import com.prabh.redis.command.connection.EchoCommand;
 import com.prabh.redis.command.connection.PingCommand;
 import com.prabh.redis.command.generic.DelCommand;
 import com.prabh.redis.command.generic.ExistsCommand;
+import com.prabh.redis.command.list.LlenCommand;
+import com.prabh.redis.command.list.LpopCommand;
+import com.prabh.redis.command.list.LpushCommand;
+import com.prabh.redis.command.list.LrangeCommand;
+import com.prabh.redis.command.list.RpopCommand;
+import com.prabh.redis.command.list.RpushCommand;
 import com.prabh.redis.command.string.GetCommand;
 import com.prabh.redis.command.string.SetCommand;
 import com.prabh.redis.net.ByteReader;
@@ -14,6 +20,7 @@ import com.prabh.redis.protocol.RespParser;
 import com.prabh.redis.protocol.RespWriter;
 import com.prabh.redis.store.Keyspace;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -40,14 +47,17 @@ public class Server {
         CommandRegistry commandRegistry = new CommandRegistry(List.of(
                 new PingCommand(), new EchoCommand(),
                 new DelCommand(), new ExistsCommand(),
-                new GetCommand(), new SetCommand()
+                new GetCommand(), new SetCommand(),
+                new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
+                new LrangeCommand(), new LlenCommand()
         ));
         while(true){
             Socket clientSocket = server.acceptClient();
 
             Thread.ofVirtual().start(() -> {
                 try (clientSocket) {
-                    OutputStream out = clientSocket.getOutputStream();
+                    // buffered so replies built under the keyspace lock don't hit the socket until flush
+                    OutputStream out = new BufferedOutputStream(clientSocket.getOutputStream());
                     ByteReader reader = new ByteReader(clientSocket.getInputStream());
                     RespParser parser = new RespParser(reader);
                     RespWriter respWriter = new RespWriter(out);

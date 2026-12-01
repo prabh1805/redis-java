@@ -95,7 +95,8 @@ and unknown-command error reply correctly.
       registry; Redis's signed arity checked in one place (RJ-31, RJ-32)
 - [x] Dispatcher tests; unknown-command error byte-identical to real Redis (RJ-33)
 - [x] `Value` type per key, RESP array writer, one central wrong-type check (RJ-21)
-- [ ] Lists: `LPUSH` `RPUSH` `LPOP` `RPOP` `LRANGE` `LLEN` (RJ-22)
+- [x] Lists: `LPUSH` `RPUSH` `LPOP` `RPOP` `LRANGE` `LLEN` (RJ-22) — plus a
+      keyspace lock, after a benchmark showed concurrent pushes being lost
 - [ ] Hashes: `HSET` `HGET` `HGETALL` `HDEL` (RJ-23)
 - [ ] Sets: `SADD` `SREM` `SMEMBERS` `SISMEMBER` (RJ-24)
 - [ ] Sorted sets: `ZADD` `ZSCORE` `ZRANGE` `ZRANGEBYSCORE` `ZREM` — skip list plus

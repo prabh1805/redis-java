@@ -22,13 +22,11 @@ import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/**
- * The dispatcher: name lookup, arity, unknown commands. Plus the phase-1 behaviour of each
- * command, end to end through the handler. Per-command details live in the command's own test.
- */
+// dispatcher tests (lookup, arity, unknown commands) plus the phase-1 commands end to end.
+// per-command details live in each command's own test
 class CommandHandlerTest {
 
-    /** Stand-in command that records whether it ran, so arity checks can be seen to stop execution. */
+    // fake command that counts runs, so we can see a bad arity never reaches execute
     private static class Recording implements Command {
         private final String name;
         private final int arity;
@@ -130,7 +128,7 @@ class CommandHandlerTest {
 
     @ParameterizedTest(name = "{0}")
     @CsvSource(delimiter = '|', value = {
-            // each registered command one argument below and one above its Redis arity
+            // one arg short / one too many for every real command
             "ECHO          | echo",
             "ECHO a b      | echo",
             "PING a b      | ping",
@@ -167,7 +165,7 @@ class CommandHandlerTest {
         assertEquals("", run());
     }
 
-    // ---- unknown commands: every expected string below was captured from real Redis -------
+    // ---- unknown commands - expected strings all captured from real redis ----
 
     @Test
     void unknownCommandWithoutArgumentsQuotesTheNameAsSent() throws Exception {

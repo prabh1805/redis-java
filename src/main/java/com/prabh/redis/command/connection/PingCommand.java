@@ -21,7 +21,7 @@ public class PingCommand implements Command {
 
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
-        // Redis declares -1 but still rejects more than one message argument.
+        // arity is -1 but redis still says no to PING a b
         if (args.size() > 2) {
             writer.writeError("ERR wrong number of arguments for 'ping' command");
             return;

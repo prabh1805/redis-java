@@ -11,7 +11,7 @@ import java.util.List;
 import java.util.Locale;
 
 public class CommandHandler {
-    // Real Redis quotes at most this many bytes of the name, and of the arguments, in an unknown-command error.
+    // redis only echoes back this much of an unknown command
     private static final int QUOTE_LIMIT = 128;
 
     private final RespWriter respWriter;
@@ -41,10 +41,13 @@ public class CommandHandler {
     }
 
     private void execute(Command cmd, List<byte[]> command) throws IOException {
+        keyspace.lock().lock();
         try {
             cmd.execute(command, keyspace, respWriter);
         } catch (WrongTypeException e) {
             respWriter.writeError(e.getMessage());
+        } finally {
+            keyspace.lock().unlock();
         }
     }
 
@@ -52,11 +55,7 @@ public class CommandHandler {
         return arity >= 0 ? size == arity : size >= -arity;
     }
 
-    /**
-     * Byte-for-byte what real Redis sends: the name as typed (not lowercased), then the
-     * arguments quoted one by one while fewer than 128 bytes of them have been written,
-     * each cut to the room left.
-     */
+    // copied from what real redis sends: name as typed, then args until ~128 bytes are used up
     private static byte[] unknownCommandError(List<byte[]> command) {
         ByteArrayOutputStream msg = new ByteArrayOutputStream();
         msg.writeBytes("ERR unknown command '".getBytes(StandardCharsets.US_ASCII));
@@ -76,10 +75,7 @@ public class CommandHandler {
         return msg.toByteArray();
     }
 
-    /**
-     * Copies at most {@code limit} bytes, stopping at a NUL as C's %.*s does, and turns CR and LF
-     * into spaces so the error stays on one line.
-     */
+    // redis stops at a NUL (it's a C string there) and swaps CR/LF for spaces
     private static void writeQuoted(ByteArrayOutputStream out, byte[] bytes, int limit) {
         for (int i = 0; i < bytes.length && i < limit; i++) {
             byte b = bytes[i];

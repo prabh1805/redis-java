@@ -25,7 +25,7 @@ public class RespWriter {
         writeError(msg.getBytes(StandardCharsets.UTF_8));
     }
 
-    // For messages that quote client bytes; the caller must have removed CR and LF.
+    // for errors that echo client bytes back - caller strips CR/LF first
     public void writeError(byte[] msg) throws IOException {
         out.write('-');
         out.write(msg);
@@ -44,7 +44,6 @@ public class RespWriter {
         out.write("$-1\r\n".getBytes(StandardCharsets.UTF_8));
     }
 
-    /** A RESP array of bulk strings; an empty list is written as the empty array {@code *0}. */
     public void writeArray(List<byte[]> items) throws IOException {
         out.write(("*" + items.size() + "\r\n").getBytes(StandardCharsets.US_ASCII));
         for (byte[] item : items) {
@@ -52,7 +51,7 @@ public class RespWriter {
         }
     }
 
-    /** The null array {@code *-1}, which Redis uses for e.g. LPOP with a count on a missing key. */
+    // redis sends this for things like LPOP key 2 on a missing key
     public void writeNullArray() throws IOException {
         out.write("*-1\r\n".getBytes(StandardCharsets.US_ASCII));
     }

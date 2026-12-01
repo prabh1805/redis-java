@@ -149,4 +149,22 @@ class KeyspaceTest {
         timed.expireRandomKeys(20, new java.util.SplittableRandom(1));
         assertEquals(0, timed.size());
     }
+
+    @Test
+    void expiredKeysCountsLazyAndActiveRemovalsButNotDeletes() {
+        for (String name : new String[]{"a", "b", "c"}) {
+            Key key = new Key(name.getBytes());
+            timed.set(key, new StringValue("v".getBytes()));
+            timed.setExpiry(key, now - 1);
+        }
+        timed.set(k, new StringValue("v".getBytes()));
+        timed.delete(k);
+
+        timed.get(new Key("a".getBytes()));
+        assertEquals(1, timed.expiredKeys());
+        while (timed.keysWithTtl() > 0) {
+            timed.expireRandomKeys(20, new java.util.SplittableRandom(5));
+        }
+        assertEquals(3, timed.expiredKeys());
+    }
 }

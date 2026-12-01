@@ -1,5 +1,6 @@
 package com.prabh.redis.command;
 
+import com.prabh.redis.admin.Stats;
 import com.prabh.redis.protocol.RespWriter;
 import com.prabh.redis.store.Keyspace;
 import com.prabh.redis.store.WrongTypeException;
@@ -18,17 +19,24 @@ public class CommandHandler {
     private final RespWriter respWriter;
     private final Keyspace keyspace;
     private final CommandRegistry registry;
+    private final Stats stats;
 
     public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry) {
+        this(respWriter, keyspace, registry, new Stats());
+    }
+
+    public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry, Stats stats) {
         this.respWriter = respWriter;
         this.keyspace = keyspace;
         this.registry = registry;
+        this.stats = stats;
     }
 
     public void handle(List<byte[]> command) throws IOException {
         if (command.isEmpty()) {
             return;
         }
+        stats.commandProcessed();
         String name = new String(command.get(0), StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
         Command cmd = registry.get(name);
         if (cmd == null) {

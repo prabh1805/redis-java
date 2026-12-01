@@ -1,5 +1,7 @@
 package com.prabh.redis;
 
+import com.prabh.redis.admin.AdminServer;
+import com.prabh.redis.admin.Stats;
 import com.prabh.redis.command.CommandHandler;
 import com.prabh.redis.command.CommandRegistry;
 import com.prabh.redis.command.connection.EchoCommand;
@@ -51,6 +53,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 public class Server {
+    private static final int ADMIN_PORT = 8080;
+
     ServerSocket serverSocket;
 
     public Server() throws IOException {
@@ -65,7 +69,12 @@ public class Server {
         Server server = new Server();
         Keyspace keyspace = new Keyspace();
         new ExpiryCollector(keyspace).start();
-        System.out.println("Listening on port " + server.serverSocket.getLocalPort());
+        Stats stats = new Stats();
+        stats.start();
+        AdminServer admin = new AdminServer(ADMIN_PORT, keyspace, stats);
+        admin.start();
+        System.out.println("Listening on port " + server.serverSocket.getLocalPort()
+                + ", dashboard on http://localhost:" + admin.port());
         CommandRegistry commandRegistry = new CommandRegistry(List.of(
                 new PingCommand(), new EchoCommand(),
                 new DelCommand(), new ExistsCommand(), new TypeCommand(),
@@ -82,13 +91,14 @@ public class Server {
             Socket clientSocket = server.acceptClient();
 
             Thread.ofVirtual().start(() -> {
+                stats.clientConnected();
                 try (clientSocket) {
                     // buffered so replies built under the keyspace lock don't hit the socket until flush
                     OutputStream out = new BufferedOutputStream(clientSocket.getOutputStream());
                     ByteReader reader = new ByteReader(clientSocket.getInputStream());
                     RespParser parser = new RespParser(reader);
                     RespWriter respWriter = new RespWriter(out);
-                    CommandHandler handler = new CommandHandler(respWriter, keyspace, commandRegistry);
+                    CommandHandler handler = new CommandHandler(respWriter, keyspace, commandRegistry, stats);
 
                     try {
                         while (true) {
@@ -103,6 +113,8 @@ public class Server {
                     }
                 } catch (IOException e) {
                     // socket error, or the error reply itself failed — nothing to say
+                } finally {
+                    stats.clientDisconnected();
                 }
             });
 

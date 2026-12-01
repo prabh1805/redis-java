@@ -1,6 +1,7 @@
 package com.prabh.redis.store;
 
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 import java.util.random.RandomGenerator;
@@ -19,6 +20,9 @@ public class Keyspace {
     // without it 50 clients LPUSHing one key lost 2-4% of the pushes.
     // ReentrantLock not synchronized - synchronized pins virtual threads on java 21
     private final ReentrantLock lock = new ReentrantLock();
+
+    // keys removed because their time ran out, lazily or by the collector. redis calls it expired_keys
+    private final AtomicLong expiredKeys = new AtomicLong();
 
     public Keyspace() {
         this(System::currentTimeMillis);
@@ -90,6 +94,10 @@ public class Keyspace {
         return data.size();
     }
 
+    public long expiredKeys() {
+        return expiredKeys.get();
+    }
+
     public int keysWithTtl() {
         return expires.size();
     }
@@ -105,6 +113,7 @@ public class Keyspace {
                 Key key = expires.keyAt(slot);
                 expires.remove(key);
                 data.remove(key);
+                expiredKeys.incrementAndGet();
                 expired++;
             }
         }
@@ -118,6 +127,7 @@ public class Keyspace {
         if (deadline != null && clock.getAsLong() > deadline) {
             expires.remove(key);
             data.remove(key);
+            expiredKeys.incrementAndGet();
         }
     }
 }

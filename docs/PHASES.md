@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1–3 done. Phase 4 next — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1–3 done. Phase 4 in progress — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -164,15 +164,15 @@ unexplained 90 s stall in 12 runs — see [WORKLOG.md](WORKLOG.md).
 - The constraint the admin API creates: it must not block command execution
 - Server-sent events vs polling
 
-**Build**
+**Build** (tickets RJ-38..40)
 
-- JDK `HttpServer` on port 8080
-- Atomic counters for stats, updated during command execution — no keyspace
-  access needed
-- Cursor-based key scan that yields between batches
-- `GET /api/stats`, `/api/keys`, `/api/keys/{key}`, `/api/stream`
-- Dashboard: plain HTML and JavaScript, no framework. Live ops/sec chart, key
-  browser, value inspector
+- [x] JDK `HttpServer` on port 8080 (RJ-38)
+- [x] Atomic counters for stats, updated during command execution — no keyspace
+      access needed (RJ-38)
+- [ ] Cursor-based key scan that yields between batches (RJ-39)
+- [x] `GET /api/stats` (RJ-38); [ ] `/api/keys`, `/api/key` (RJ-39); [ ] `/api/stream` (RJ-40)
+- [ ] Dashboard: plain HTML and JavaScript, no framework. Live ops/sec chart, key
+      browser, value inspector (RJ-40)
 
 **Done when:** you can watch active expiry collecting keys in waves, live, in a
 browser.

@@ -75,7 +75,7 @@ bytes) is compared on a raw socket, byte for byte.
   escapes, unbalanced-quote and 64 KB limits) and aligned protocol-error replies
   with Redis, which made `redis-cli --pipe` bulk loads exit cleanly; 27 of 29
   malformed-input cases byte-identical to Redis, the other two deliberate.
-- Test suite: 436 JUnit 5 tests, all green (as of RJ-37).
+- Test suite: 444 JUnit 5 tests, all green (as of RJ-38).
 
 ---
 
@@ -845,3 +845,37 @@ code: `Key` doesn't copy its array, and now says why (see PHASES.md).
 Redis); 29 raw protocol cases against Redis, 27 byte-identical, the 2
 differences are the strictness above; `redis-cli --pipe` of 100k keys exits 0
 with `errors: 0` on ours, as on Redis; phase 2/3 sessions unchanged.
+
+---
+
+## Phase 4 — the dashboard
+
+The constraint that shapes all of it (from DESIGN.md): the admin API must not
+disturb command execution. A dashboard request that walks a million keys would
+block every client behind the keyspace lock.
+
+### RJ-38 — stats counters and `/api/stats`
+
+*2026-12-01*
+
+- `admin/Stats`: counters bumped as commands run — commands processed
+  (`CommandHandler`), connected clients (`Server`, in/out around each
+  connection). Ops/sec is the change in the command count over the last second,
+  worked out by a 1 Hz timer, so reading it is free.
+- `Keyspace` counts **expired keys** (Redis's `expired_keys`) in both places a
+  key can expire: lazily on access and in the active collector. Plain `DEL`
+  doesn't count.
+- `admin/AdminServer`: the JDK's built-in `HttpServer` on port 8080, one virtual
+  thread per request, read-only. `GET /api/stats` →
+  `{uptimeSeconds, connectedClients, commandsProcessed, opsPerSec, keys,
+  keysWithTtl, expiredKeys, heapUsedBytes, heapMaxBytes}`. Key counts are O(1)
+  field reads taken under the lock for a moment — never a walk.
+- `admin/Json`: a few lines of hand-rolled JSON (no library, per the project
+  rules). Redis data is bytes and JSON is text: valid UTF-8 goes out as a string,
+  anything else as `{"base64": …}` so the page can say "binary" instead of
+  showing mangled characters.
+
+**Checked:** 444 tests (stats over real HTTP on an ephemeral port, the expired
+counter for lazy vs active vs DEL, JSON escaping); live: `opsPerSec` 148,389 and
+20 clients while `redis-benchmark` ran, back to 0 afterwards; an expired key
+counted.

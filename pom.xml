@@ -41,5 +41,18 @@
         </plugin>
       </plugins>
     </pluginManagement>
+    <plugins>
+      <!-- so the server runs with java -jar -->
+      <plugin>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifest>
+              <mainClass>com.prabh.redis.Server</mainClass>
+            </manifest>
+          </archive>
+        </configuration>
+      </plugin>
+    </plugins>
   </build>
 </project>

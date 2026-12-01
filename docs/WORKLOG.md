@@ -130,7 +130,7 @@ bytes) is compared on a raw socket, byte for byte.
   Redis) and ~12% was building RESP headers through Strings (now written as
   bytes) → +5–32% throughput and p99.9 down from ~4 ms to 0.8–1.8 ms; switched
   active expiry to Redis's 10% rule, halving uncollected garbage under churn.
-- Test suite: 556 JUnit 5 tests, all green (as of RJ-51).
+- Test suite: 556 JUnit 5 tests, all green (as of RJ-52).
 
 ---
 
@@ -1758,6 +1758,29 @@ mid-run.)
 
 **Checked:** `mvn clean test` exit 0, 556 tests (replication tests updated: no
 stream before the first replica).
+
+---
+
+### RJ-52 — README, and the project wrapped up
+
+*2026-12-02*
+
+- `README.md` rewritten: how to build and run (`java -jar`, the jar now has a
+  main class), all flags, the 40 commands and what isn't built, the design
+  decisions, the results tables vs real Redis, known differences, and how to
+  rerun `bench/bench.py`.
+- Comments trimmed across the code (387 → 149 lines in main): only the
+  non-obvious reasons stay, ticket numbers and benchmark stories live here.
+- **Checked:** a fresh `git clone` builds with `mvn clean package` (exit 0, 556
+  tests), the jar starts and answers `redis-cli`.
+
+## Phase 8 summary
+
+Benchmarked side by side with real Redis by a script anyone can rerun:
+throughput level with Redis (GET 182k/s unpipelined, 2.3M/s at -P 16), memory
+2.5–12.8× per key (object-per-member vs packed encodings). A JFR profile found
+two fixes worth +5–32% and halved the tail. Expiry moved to the 10% rule.
+All eight phases done.
 
 ---
 

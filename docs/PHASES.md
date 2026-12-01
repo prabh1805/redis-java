@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1–7 done. Phase 8 in progress — see [WORKLOG.md](WORKLOG.md).**
+**Status: all 8 phases done — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -288,7 +288,7 @@ median 41–46 KB at 6–8 MB/s of stream; full resync of 1M keys ≈ 1.1 s.
       (RJ-43), replica lag (RJ-49)
 - [x] Profile where the gap against real Redis comes from — expect GC, object
       headers, lack of zero-copy (RJ-51) — and fix what the profile found
-- [ ] README with the design decisions, the results, and reproduction steps (RJ-52)
+- [x] README with the design decisions, the results, and reproduction steps (RJ-52)
 
 **Done when:** someone else can clone the repo and reproduce the results table.
 

@@ -6,6 +6,10 @@ import com.prabh.redis.command.connection.EchoCommand;
 import com.prabh.redis.command.connection.PingCommand;
 import com.prabh.redis.command.generic.DelCommand;
 import com.prabh.redis.command.generic.ExistsCommand;
+import com.prabh.redis.command.hash.HdelCommand;
+import com.prabh.redis.command.hash.HgetCommand;
+import com.prabh.redis.command.hash.HgetallCommand;
+import com.prabh.redis.command.hash.HsetCommand;
 import com.prabh.redis.command.list.LlenCommand;
 import com.prabh.redis.command.list.LpopCommand;
 import com.prabh.redis.command.list.LpushCommand;
@@ -49,7 +53,8 @@ public class Server {
                 new DelCommand(), new ExistsCommand(),
                 new GetCommand(), new SetCommand(),
                 new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
-                new LrangeCommand(), new LlenCommand()
+                new LrangeCommand(), new LlenCommand(),
+                new HsetCommand(), new HgetCommand(), new HgetallCommand(), new HdelCommand()
         ));
         while(true){
             Socket clientSocket = server.acceptClient();

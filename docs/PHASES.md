@@ -97,7 +97,7 @@ and unknown-command error reply correctly.
 - [x] `Value` type per key, RESP array writer, one central wrong-type check (RJ-21)
 - [x] Lists: `LPUSH` `RPUSH` `LPOP` `RPOP` `LRANGE` `LLEN` (RJ-22) — plus a
       keyspace lock, after a benchmark showed concurrent pushes being lost
-- [ ] Hashes: `HSET` `HGET` `HGETALL` `HDEL` (RJ-23)
+- [x] Hashes: `HSET` `HGET` `HGETALL` `HDEL` (RJ-23)
 - [ ] Sets: `SADD` `SREM` `SMEMBERS` `SISMEMBER` (RJ-24)
 - [ ] Sorted sets: `ZADD` `ZSCORE` `ZRANGE` `ZRANGEBYSCORE` `ZREM` — skip list plus
       hash map (RJ-25)

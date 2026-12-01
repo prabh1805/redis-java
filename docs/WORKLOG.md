@@ -37,7 +37,10 @@ bytes) is compared on a raw socket, byte for byte.
 - Implemented Redis lists (LPUSH/RPUSH/LPOP/RPOP with count/LRANGE/LLEN) with
   replies byte-identical to Redis 8.10 across 45+ edge cases (negative and
   out-of-range indices, start > stop, 64-bit overflow, strict integer parsing).
-- Test suite: 186 JUnit 5 tests, all green (as of RJ-22).
+- Implemented Redis hashes with binary-safe field names, matching Redis's
+  observable insertion-order HGETALL output by choosing `LinkedHashMap` over
+  `HashMap` after inspecting Redis's listpack encoding behaviour.
+- Test suite: 203 JUnit 5 tests, all green (as of RJ-23).
 
 ---
 
@@ -235,4 +238,44 @@ Proper numbers (repeated runs, p99, connection sweeps) are phase 6.
 empty-list cleanup, binary elements and WRONGTYPE on all six); a 46-command
 `redis-cli` session diffed identical to real Redis; 11 raw-socket cases
 (binary and empty elements, null vs empty arrays, 64-bit bounds)
+byte-identical.
+
+### RJ-23 — hashes
+
+*2026-12-01*
+
+**Commands** (`command/hash/`): `HSET` (-4, many pairs), `HGET` (3), `HGETALL`
+(2), `HDEL` (-3). New `HashValue` with `put` (says whether the field was new),
+`get`, `remove`, `isEmpty`, `fieldsAndValues`.
+
+**Field names are binary-safe** — stored through the same `Key` wrapper used
+for keys (content-based `equals`/`hashCode`), which gained a `bytes()` accessor
+so HGETALL can write them back out. `\xff` and `\xff\x00` are different fields.
+
+**Ordering — a choice made by looking at Redis, not assuming.** Redis doesn't
+promise any HGETALL order, but small hashes use the *listpack* encoding, which
+returns fields in insertion order, and an update leaves a field where it was:
+
+```
+HSET h f1 v1 f2 v2 ; HSET h f1 new f3 v3 ; HGETALL h   →  f1 new f2 v2 f3 v3
+```
+
+A `HashMap` would give a different order and fail a side-by-side diff for no
+good reason; `LinkedHashMap` behaves exactly like listpack here (insertion
+order, and `put` on an existing key keeps its position). Same O(1) operations.
+
+**Redis details pinned:**
+
+| Case | Real Redis |
+|---|---|
+| `HSET h f1 a f2` (dangling field) | arity error, even though arity is -4 |
+| `HSET s f v g` on a *string* key | arity error, not WRONGTYPE (args first) |
+| `HSET h f a f b` | `1`, value `b` |
+| `HSET` updating existing fields | counts only new fields |
+| `HDEL h f2 nope f2` | `1` |
+| `HGETALL missing` / `HGET missing f` / `HDEL missing f` | `*0` / `$-1` / `0` |
+| Last field removed | key deleted |
+
+**Checked:** 203 tests green; 31-command `redis-cli` session identical to real
+Redis; 8 raw-socket cases with `0xFF`, NUL and empty field names/values
 byte-identical.

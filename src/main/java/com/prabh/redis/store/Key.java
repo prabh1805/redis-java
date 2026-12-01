@@ -11,6 +11,10 @@ public class Key {
         this.key = key;
     }
 
+    public byte[] bytes() {
+        return key;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (o == null || getClass() != o.getClass()) return false;

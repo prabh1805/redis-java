@@ -13,8 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 
-// PEXPIREAT key unix-ms. what EXPIRE and SETEX turn into in the AOF, so a replay lands on the
-// same moment instead of starting the TTL over. no overflow error here, any 64-bit time is fine
+// what EXPIRE and SETEX become in the aof so replay keeps the same deadline
 public class PexpireatCommand implements Command {
 
     private static final List<String> UNSUPPORTED_OPTIONS = List.of("nx", "xx", "gt", "lt");
@@ -76,8 +75,7 @@ public class PexpireatCommand implements Command {
         return logExpiry(args.get(1), keyspace);
     }
 
-    // the log line for "key now has whatever TTL it has": PEXPIREAT with the deadline, DEL if the
-    // key went away, nothing if it has no TTL
+    // PEXPIREAT with the deadline, DEL if the key's gone, null if no TTL
     public static List<List<byte[]>> logExpiry(byte[] keyBytes, Keyspace keyspace) {
         Key key = new Key(keyBytes);
         if (!keyspace.exists(key)) {

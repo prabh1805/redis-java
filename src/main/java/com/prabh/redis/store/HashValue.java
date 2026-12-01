@@ -7,7 +7,7 @@ import java.util.Map;
 
 public class HashValue implements Value {
 
-    // linked so HGETALL comes back in insertion order, same as redis does for small hashes
+    // linked so HGETALL order matches redis for small hashes
     private final LinkedHashMap<Key, byte[]> fields = new LinkedHashMap<>();
 
     @Override
@@ -15,7 +15,6 @@ public class HashValue implements Value {
         return Type.HASH;
     }
 
-    // true if the field is new, false if it overwrote one
     public boolean put(byte[] field, byte[] value) {
         return fields.put(new Key(field), value) == null;
     }
@@ -36,7 +35,6 @@ public class HashValue implements Value {
         return fields.size();
     }
 
-    // the first `limit` pairs, for showing a big hash without touching all of it
     public List<byte[]> fieldsAndValues(int limit) {
         List<byte[]> result = new ArrayList<>();
         for (Map.Entry<Key, byte[]> entry : fields.entrySet()) {
@@ -49,7 +47,6 @@ public class HashValue implements Value {
         return result;
     }
 
-    // field1, value1, field2, value2 ... the shape HGETALL replies with
     public List<byte[]> fieldsAndValues() {
         List<byte[]> result = new ArrayList<>(fields.size() * 2);
         for (Map.Entry<Key, byte[]> entry : fields.entrySet()) {

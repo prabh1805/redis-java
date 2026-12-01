@@ -3,9 +3,7 @@ package com.prabh.redis.store;
 import java.util.Arrays;
 import java.util.HashMap;
 
-// key -> deadline, laid out so the collector can grab a random entry in O(1): a plain map can't do
-// that, so the keys and deadlines also sit in arrays and the map points at their slot.
-// removing swaps the last entry into the hole. not thread safe - callers hold the keyspace lock
+// key -> deadline, also kept in arrays so a random pick is O(1). swap-remove. not thread safe
 final class ExpiryTable {
     private static final int MIN_CAPACITY = 16;
 
@@ -50,7 +48,6 @@ final class ExpiryTable {
             slots.put(keys[slot], slot);
         }
         keys[size] = null;
-        // give memory back after a big wave expires, but not on every little dip
         if (keys.length > MIN_CAPACITY && size < keys.length / 4) {
             resize(Math.max(MIN_CAPACITY, keys.length / 2));
         }

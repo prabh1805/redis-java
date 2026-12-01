@@ -6,11 +6,9 @@ import java.util.ArrayDeque;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
-// one connected replica. the master queues bytes here (cheap, under the keyspace lock) and this
-// runs on its own thread writing them to the socket - so a slow replica only ever slows itself
+// one replica. bytes get queued under the lock, own thread writes them out
 public final class ReplicaFeeder {
-    // a replica this far behind gets cut off; it'll reconnect and resync. same idea as redis's
-    // client-output-buffer-limit for replicas
+    // this far behind gets cut off, like client-output-buffer-limit
     static final long MAX_QUEUED = 64L * 1024 * 1024;
 
     private final ReplicationMaster master;
@@ -34,12 +32,10 @@ public final class ReplicaFeeder {
         return address;
     }
 
-    // how far into the stream this replica has been sent
     public long sentOffset() {
         return sentOffset;
     }
 
-    // the opening reply (+FULLRESYNC + snapshot, or +CONTINUE + missed bytes): not stream bytes
     void queueHandshake(byte[] bytes) {
         push(bytes, 0);
     }
@@ -67,7 +63,6 @@ public final class ReplicaFeeder {
         }
     }
 
-    // runs until the replica goes away. called on the connection's own thread
     public void run(OutputStream out) {
         try {
             while (true) {
@@ -95,7 +90,6 @@ public final class ReplicaFeeder {
                 sentOffset = upTo;
             }
         } catch (IOException | InterruptedException e) {
-            // replica gone
         } finally {
             master.detach(this);
         }

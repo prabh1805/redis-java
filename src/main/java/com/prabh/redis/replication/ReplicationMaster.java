@@ -11,23 +11,18 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-// the master's half of replication. every write that went through is appended to one stream - the
-// same entries the AOF gets, absolute TTLs and all - and copied to each replica. the stream has an
-// id (replid) and a byte offset, and the last 1MB is kept so a reconnecting replica can catch up
-// without a full resync. propagate() and sync() are called under the keyspace lock, which is what
-// keeps a snapshot and the offset it was taken at in step
+// master side. writes go into one stream (same entries as the aof) with a replid, offset
+// and 1MB backlog. called under the keyspace lock so snapshot + offset stay in step
 public final class ReplicationMaster {
     static final int BACKLOG_BYTES = 1024 * 1024;
 
     private String replid = newReplid();
     private long offset;
-    // like redis, the stream and its backlog only start when the first replica turns up. before
-    // that every write was being encoded for nobody - 15% of the CPU in the RJ-51 profile
+    // stream starts with the first replica, no point encoding writes for nobody
     private boolean streaming;
     private final Backlog backlog = new Backlog(BACKLOG_BYTES);
     private final List<ReplicaFeeder> replicas = new CopyOnWriteArrayList<>();
     private final Keyspace keyspace;
-    // set while this server is itself a replica: then clients can only read
     private volatile ReplicaLink link;
 
     public ReplicationMaster(Keyspace keyspace) {
@@ -52,7 +47,6 @@ public final class ReplicationMaster {
         return replicas;
     }
 
-    // a write went through. caller holds the keyspace lock
     public void propagate(List<List<byte[]>> entries) {
         if (entries.isEmpty() || !streaming) {
             return;
@@ -69,10 +63,7 @@ public final class ReplicationMaster {
         }
     }
 
-    // PSYNC <replid> <offset>. caller holds the keyspace lock. partial when the replica is on our
-    // stream and everything it's missing is still in the backlog, full otherwise. the returned
-    // feeder already has the opening reply queued and is registered, so nothing written after this
-    // can slip past it
+    // partial if it's our stream and the backlog still has it, full otherwise
     public ReplicaFeeder sync(String address, String askedReplid, long askedOffset) {
         streaming = true;
         byte[] missed = askedReplid.equals(replid) ? backlog.from(askedOffset) : null;
@@ -110,7 +101,6 @@ public final class ReplicationMaster {
         return link;
     }
 
-    // REPLICAOF host port. stops following anyone else first
     public void follow(ReplicaLink newLink) {
         ReplicaLink old = link;
         if (old != null) {
@@ -123,7 +113,6 @@ public final class ReplicationMaster {
         newLink.start();
     }
 
-    // REPLICAOF NO ONE: keep the data, stop following, start a history of our own
     public void stopFollowing() {
         ReplicaLink old = link;
         link = null;
@@ -133,7 +122,6 @@ public final class ReplicationMaster {
         }
     }
 
-    // becoming a master again after being a replica (REPLICAOF NO ONE): a new history starts here
     public void startNewHistory() {
         for (ReplicaFeeder r : replicas) {
             r.stop();

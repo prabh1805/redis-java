@@ -80,8 +80,7 @@ public class Server {
     ServerSocket serverSocket;
 
     public Server(int port) throws IOException {
-        // 511 like redis's tcp-backlog. java's default is 50: with 1000 clients connecting at once the
-        // kernel dropped the overflow and redis-benchmark sat waiting forever (found in RJ-46)
+        // 511 like redis. java's default of 50 drops connections under a burst
         serverSocket = new ServerSocket(port, 511);
     }
 
@@ -132,7 +131,6 @@ public class Server {
             aof = new Aof(aofPath, config.fsync());
         }
         Aof appendOnly = aof;
-        // server commands need the persistence objects, so they join the list once those exist
         SnapshotSaver saver = new SnapshotSaver(keyspace, snapshotPath);
         commands.add(new SaveCommand(saver));
         commands.add(new BgsaveCommand(saver));
@@ -143,8 +141,7 @@ public class Server {
         commands.add(new PsyncCommand(master));
         commands.add(new RoleCommand(master));
         AofRewriter rewriter = aof == null ? null : aofRewriter;
-        // the master's stream is applied by a handler with no master of its own, so it's never READONLY
-        // and never propagated further. it does keep this server's AOF up to date
+        // applies the master's stream: never readonly, never propagated, still logged to our aof
         AtomicReference<CommandRegistry> registryRef = new AtomicReference<>();
         Stats stats = new Stats();
         BiFunction<String, Integer, ReplicaLink> newLink = (host, port) -> new ReplicaLink(host, port, keyspace,
@@ -172,12 +169,11 @@ public class Server {
         while(true){
             Socket clientSocket = server.acceptClient();
 
-            // same as the event loop and redis: small replies go out now, not after Nagle's delay
+            // no nagle delay on small replies
             clientSocket.setTcpNoDelay(true);
             Thread.ofVirtual().start(() -> {
                 stats.clientConnected();
                 try (clientSocket) {
-                    // buffered so replies built under the keyspace lock don't hit the socket until flush
                     OutputStream out = new BufferedOutputStream(clientSocket.getOutputStream());
                     ByteReader reader = new ByteReader(clientSocket.getInputStream());
                     RespParser parser = new RespParser(reader);
@@ -202,7 +198,7 @@ public class Server {
                         drain(clientSocket, 32 * 1024 * 1024);
                     }
                 } catch (IOException e) {
-                    // socket error, or the error reply itself failed — nothing to say
+                    // socket's gone, nothing to say
                 } finally {
                     stats.clientDisconnected();
                 }
@@ -215,7 +211,7 @@ public class Server {
         InputStream in = socket.getInputStream();
         byte[] scratch = new byte[8192];
         int total = 0;
-        long deadline = System.nanoTime() + 1_000_000_000L;   // 1 second
+        long deadline = System.nanoTime() + 1_000_000_000L;
         try {
             while (total < limit) {
                 long remainingMs = (deadline - System.nanoTime()) / 1_000_000;
@@ -226,7 +222,6 @@ public class Server {
                 total += n;
             }
         } catch (SocketTimeoutException e) {
-            // client stopped sending — close anyway
         }
     }
 }

@@ -26,15 +26,10 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 
-// redis's model: one thread, one selector, every socket non-blocking. each pass of the loop
-//   1. reads whatever every ready client sent and runs all the whole commands in it
-//   2. waits once for the AOF to cover the whole batch (group commit falls out of the loop for free)
-//   3. writes the replies, keeping whatever a socket won't take yet for when it's writable again
-// commands still take the keyspace lock, but only the expiry collector and the admin API ever
-// compete for it here, so it's uncontended almost all the time
+// redis's model: one thread, one selector. each pass reads + runs everything ready,
+// waits once for the aof, then writes replies
 public class EventLoop {
-    // after a protocol error: send the error, then keep reading and dropping input for up to this
-    // long before closing, so the client gets the error instead of a connection reset
+    // after a protocol error keep draining a bit so the client sees the error, not a reset
     private static final long DRAIN_NANOS = 1_000_000_000L;
 
     private final Selector selector;
@@ -46,9 +41,7 @@ public class EventLoop {
     private final ReplicationMaster master;
     private final ByteBuffer readBuffer = ByteBuffer.allocate(64 * 1024);
     private final List<Client> draining = new ArrayList<>();
-    // replicas found this pass. moved out only after the pass: cancelling a key needs a selectNow()
-    // to finish, and calling that while iterating the selected keys threw a
-    // ConcurrentModificationException and killed the loop (found in RJ-49)
+    // handed over after the pass - selectNow() mid iteration threw a CME and killed the loop
     private final List<Client> handOvers = new ArrayList<>();
 
     private final class Client {
@@ -93,7 +86,6 @@ public class EventLoop {
     public void run() throws IOException {
         List<Client> touched = new ArrayList<>();
         while (true) {
-            // wake up now and then even if nothing happens, to finish off draining clients
             selector.select(draining.isEmpty() ? 0 : 100);
             long aofPosition = -1;
             touched.clear();
@@ -117,8 +109,7 @@ public class EventLoop {
                     write(client, key);
                 }
             }
-            // one wait for everything this pass wrote: with fsync always, that's one fsync for
-            // however many clients sent writes - redis gets the same from beforeSleep()
+            // one fsync for the whole batch
             if (aofPosition >= 0) {
                 aof.waitFor(aofPosition);
             }
@@ -144,8 +135,6 @@ public class EventLoop {
         }
     }
 
-    // reads until the socket has nothing more right now, running every whole command as it goes.
-    // returns how far into the AOF this client's writes went, or -1
     private long read(Client client, SelectionKey key) {
         long aofPosition = -1;
         try {
@@ -190,13 +179,12 @@ public class EventLoop {
         }
     }
 
-    // replicas leave the loop and get their own thread with a blocking socket, so however slowly
-    // they read, nobody else waits for them
+    // replicas get their own thread so a slow one can't stall the loop
     private void finishHandOvers() throws IOException {
         if (handOvers.isEmpty()) {
             return;
         }
-        selector.selectNow();   // completes the cancels, so the channels can go back to blocking mode
+        selector.selectNow();
         for (Client client : handOvers) {
             client.channel.configureBlocking(true);
             stats.clientDisconnected();
@@ -205,7 +193,6 @@ public class EventLoop {
                 try (SocketChannel channel = client.channel) {
                     feeder.run(Channels.newOutputStream(channel));
                 } catch (IOException e) {
-                    // gone
                 }
             });
         }
@@ -233,7 +220,6 @@ public class EventLoop {
                 client.channel.write(client.unsent);
             }
             boolean done = client.unsent == null || !client.unsent.hasRemaining();
-            // only ask to hear about writability while there's something waiting to go out
             key.interestOps(done ? SelectionKey.OP_READ : SelectionKey.OP_READ | SelectionKey.OP_WRITE);
             if (done && client.closing && !draining.contains(client)) {
                 client.channel.shutdownOutput();
@@ -268,7 +254,6 @@ public class EventLoop {
                 stats.clientDisconnected();
             }
         } catch (IOException e) {
-            // closing anyway
         }
     }
 }

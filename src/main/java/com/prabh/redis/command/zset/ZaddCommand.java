@@ -13,7 +13,7 @@ import java.util.List;
 
 public class ZaddCommand implements Command {
 
-    // real redis takes these. we don't, so say so instead of trying to read "NX" as a score
+    // real redis options we didn't build
     private static final List<String> UNSUPPORTED_FLAGS = List.of("nx", "xx", "gt", "lt", "ch", "incr");
 
     @Override

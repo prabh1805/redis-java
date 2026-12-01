@@ -6,13 +6,11 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
-// counters bumped while commands run, so reading stats never has to look at the keyspace
 public class Stats {
     private final long startedAt = System.currentTimeMillis();
     private final AtomicLong commands = new AtomicLong();
     private final AtomicInteger clients = new AtomicInteger();
 
-    // ops/sec is the change in `commands` over the last second, worked out by a timer
     private volatile long opsPerSec;
     private long lastCount;
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(

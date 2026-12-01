@@ -4,8 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.HashMap;
 import java.util.Map;
 
-// query strings decoded straight to bytes - keys are binary, so %FF has to stay the byte 0xFF
-// rather than going through a String and coming out as something else
+// decode straight to bytes so %FF stays 0xFF
 final class Query {
     private Query() {
     }
@@ -33,7 +32,6 @@ final class Query {
             } else if (c == '+') {
                 out.write(' ');
             } else {
-                // the raw query is ASCII, but be safe with anything else
                 out.writeBytes(String.valueOf(c).getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
         }

@@ -6,7 +6,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
-// just enough JSON for the admin API - no library, per the project rules
+// just enough json for the admin api
 final class Json {
     private Json() {
     }
@@ -33,8 +33,7 @@ final class Json {
         return sb.append('"').toString();
     }
 
-    // redis data is bytes, json is text. valid utf-8 goes out as a plain string, anything else as
-    // {"base64": "..."} so the page can say it's binary instead of showing mangled characters
+    // non utf-8 goes out as {"base64": ...} so the page can show it's binary
     static String bytes(byte[] b) {
         try {
             String text = StandardCharsets.UTF_8.newDecoder()

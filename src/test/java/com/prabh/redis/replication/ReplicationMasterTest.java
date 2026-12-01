@@ -50,7 +50,7 @@ class ReplicationMasterTest {
         }
     }
 
-    // like redis: no replica yet, no stream - writes aren't encoded for nobody (RJ-51 profile)
+    // no replica yet, no stream
     @Test
     void theStreamOnlyStartsWhenTheFirstReplicaArrives() throws Exception {
         assertEquals(40, master.replid().length());

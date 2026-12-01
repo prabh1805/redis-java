@@ -44,8 +44,7 @@ public class SetexCommand implements Command {
             return;
         }
         long now = keyspace.now();
-        // no overflow check on the add, same as redis 8: a huge value wraps negative,
-        // counts as already expired, and the key is simply gone
+        // no overflow check, same as redis 8 - huge values wrap and the key just dies
         long deadline = now + seconds * 1000;
         Key key = new Key(args.get(1));
         if (deadline <= now) {
@@ -58,7 +57,6 @@ public class SetexCommand implements Command {
         writer.writeSimpleString("OK");
     }
 
-    // SET + PEXPIREAT with the real deadline, so the replayed key dies when this one would have
     @Override
     public List<List<byte[]>> toLog(List<byte[]> args, Keyspace keyspace) {
         List<List<byte[]>> log = new ArrayList<>();

@@ -29,8 +29,7 @@ public class BgsaveCommand implements Command {
 
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
-        // SCHEDULE means "start once the AOF rewrite is done" in redis. we have no fork to wait
-        // for, so it just starts. anything else is a syntax error, as in redis
+        // no fork to wait for, so SCHEDULE just starts
         if (args.size() > 2 || (args.size() == 2
                 && !new String(args.get(1), StandardCharsets.ISO_8859_1).equalsIgnoreCase("schedule"))) {
             writer.writeError("ERR syntax error");

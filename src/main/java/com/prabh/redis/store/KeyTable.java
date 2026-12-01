@@ -3,9 +3,7 @@ package com.prabh.redis.store;
 import java.util.Arrays;
 import java.util.HashMap;
 
-// the keyspace itself: key -> value, with the entries also laid out in arrays so a cursor can walk
-// them (SCAN) and a slot can be picked at random. the map points at each key's slot; removing swaps
-// the last entry into the hole. not thread safe - callers hold the keyspace lock
+// key -> value plus arrays of slots so SCAN can walk them. swap-remove. not thread safe
 final class KeyTable {
     private static final int MIN_CAPACITY = 16;
 
@@ -42,7 +40,6 @@ final class KeyTable {
         size++;
     }
 
-    // returns what was there, or null
     Value remove(Key key) {
         Integer slot = slots.remove(key);
         if (slot == null) {

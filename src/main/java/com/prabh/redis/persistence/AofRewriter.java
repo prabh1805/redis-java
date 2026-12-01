@@ -20,17 +20,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// BGREWRITEAOF: replace the ever-growing log with the fewest commands that rebuild today's data.
-//
-// redis forks and lets the child write from a copy-on-write view. java can't fork, so the data is
-// frozen by serializing all of it while holding the keyspace lock - that's the pause - and the
-// slow part, writing the file, happens afterwards on another thread while clients carry on
+// no fork in java, so the data gets serialized under the lock (the pause)
+// and the file is written on another thread
 public class AofRewriter {
     // redis's AOF_REWRITE_ITEMS_PER_CMD: big collections are rebuilt 64 items per command
     static final int ITEMS_PER_COMMAND = 64;
 
     private final Keyspace keyspace;
-    private final Aof aof;          // null when appendonly is off - then it just writes a fresh file
+    private final Aof aof;
     private final Path path;
     private final AtomicBoolean running = new AtomicBoolean();
 
@@ -40,7 +37,6 @@ public class AofRewriter {
         this.path = path;
     }
 
-    // false if one is already going
     public boolean start() {
         if (!running.compareAndSet(false, true)) {
             return false;
@@ -71,7 +67,6 @@ public class AofRewriter {
         return running.get();
     }
 
-    // step 1, the pause: under the lock, the data as commands, and the AOF starts keeping new writes
     byte[] freeze() {
         long start = System.nanoTime();
         keyspace.lock().lock();
@@ -88,7 +83,6 @@ public class AofRewriter {
         }
     }
 
-    // step 2, in the background: write it out, then swap it in with the writes since the freeze
     void complete(byte[] frozen) throws IOException {
         long start = System.nanoTime();
         Path temp = path.resolveSibling(path.getFileName() + ".rewrite");
@@ -105,7 +99,6 @@ public class AofRewriter {
                 Files.size(path) / 1024, (System.nanoTime() - start) / 1_000_000);
     }
 
-    // every live key as the commands that rebuild it. caller holds the lock
     static byte[] dump(Keyspace keyspace) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         keyspace.scan(0, Integer.MAX_VALUE, (key, value) -> {

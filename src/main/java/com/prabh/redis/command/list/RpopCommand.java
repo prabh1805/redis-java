@@ -46,7 +46,7 @@ public class RpopCommand implements Command {
         }
         Key key = new Key(args.get(1));
         if (!(keyspace.get(key, Type.LIST) instanceof ListValue list)) {
-            // with a count redis answers a missing key with a null array, not a null string
+            // with a count it's a null array, not null string
             if (count == null) {
                 writer.writeNull();
                 return;

@@ -7,7 +7,6 @@ import java.io.Closeable;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.Executors;
@@ -15,16 +14,10 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
-// the append-only file. every write that ran goes on the end, as RESP, before its client hears back.
-//
-// group commit, like redis gets from its event loop: append() only copies the command into a buffer
-// (fast, done under the keyspace lock) and hands back a position. the client then calls
-// waitFor(position) after the keyspace lock is released. whoever gets there first writes out
-// everything buffered so far in one write + one fsync, and everyone it covered goes free at once.
-// one fsync per command under the lock gave 365 SET/s with fsync always; redis gets ~7k
+// append-only file with group commit: append() just buffers under the keyspace lock,
+// waitFor() runs outside it and whoever gets there first writes + fsyncs the whole batch
 public class Aof implements Closeable {
 
-    // how often the OS is told to put it on the disk for real
     public enum Fsync {
         ALWAYS,   // before every reply. lose nothing, pay a disk flush per batch
         EVERYSEC, // once a second on a background thread. a crash of the machine loses up to ~1s
@@ -33,19 +26,16 @@ public class Aof implements Closeable {
 
     private final Path path;
     private final Fsync fsync;
-    // swapped for the new file when a rewrite finishes
     private FileOutputStream file;
     private FileChannel channel;
     private final ScheduledExecutorService syncer;
 
-    // commands appended but not yet written. guarded by bufferLock, which is only ever held briefly
     private final ReentrantLock bufferLock = new ReentrantLock();
     private ByteArrayOutputStream pending = new ByteArrayOutputStream();
     private long appended;
-    // while a rewrite runs, every append is also copied here, to go on the end of the new file
+    // writes since the rewrite froze the data
     private ByteArrayOutputStream rewriteBuffer;
 
-    // one writer at a time. `durable` = how far the file is written (and fsynced, for ALWAYS)
     private final ReentrantLock writeLock = new ReentrantLock();
     private volatile long durable;
 
@@ -69,8 +59,7 @@ public class Aof implements Closeable {
         return fsync;
     }
 
-    // called under the keyspace lock, so commands land in the order they ran. returns the position
-    // to hand to waitFor
+    // under the keyspace lock so order matches execution
     public long append(List<List<byte[]>> commands) {
         bufferLock.lock();
         try {
@@ -88,16 +77,12 @@ public class Aof implements Closeable {
         }
     }
 
-    // blocks until everything up to `position` is in the OS (and on disk, for ALWAYS). after this a
-    // kill -9 of the process can't lose it; only the machine going down can, which is what the
-    // fsync policy decides
     public void waitFor(long position) throws IOException {
         if (position <= durable) {
             return;
         }
         writeLock.lock();
         try {
-            // somebody else's batch may already have covered us while we queued
             if (position <= durable) {
                 return;
             }
@@ -121,8 +106,7 @@ public class Aof implements Closeable {
         }
     }
 
-    // rewrite step 1, called under the keyspace lock at the same moment the data is frozen: from
-    // here on, writes are kept for the new file too
+    // rewrite step 1: called while the data is frozen, start keeping new writes
     public void startRewrite() {
         bufferLock.lock();
         try {
@@ -132,9 +116,7 @@ public class Aof implements Closeable {
         }
     }
 
-    // rewrite step 2: `newFile` holds the frozen data. put the writes since the freeze on its end,
-    // fsync it, swap it in over the old file, and carry on appending to it. both locks are held
-    // for this, so appends wait - usually a few milliseconds, the length of the writes since the freeze
+    // rewrite step 2: append writes since the freeze, fsync, swap the file in
     public void finishRewrite(Path newFile) throws IOException {
         writeLock.lock();
         bufferLock.lock();
@@ -148,7 +130,6 @@ public class Aof implements Closeable {
             file.close();
             file = new FileOutputStream(path.toFile(), true);
             channel = file.getChannel();
-            // everything appended so far is in the new file now, written and fsynced
             pending = new ByteArrayOutputStream();
             durable = appended;
             rewriteBuffer = null;
@@ -183,7 +164,6 @@ public class Aof implements Closeable {
         return size;
     }
 
-    // straight into an exactly-sized array: no String per header (RJ-51 profile)
     public static byte[] encode(List<byte[]> command) {
         byte[] out = new byte[(int) encodedLength(command)];
         byte[] header = new byte[24];

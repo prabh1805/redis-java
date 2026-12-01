@@ -13,8 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-// SCAN cursor [MATCH pattern] [COUNT n] [TYPE t]. a cursor walk in small steps, so it never holds
-// the lock for long - the reason redis has it at all, instead of only KEYS
 public class ScanCommand implements Command {
 
     @Override
@@ -78,8 +76,7 @@ public class ScanCommand implements Command {
         writer.writeArray(found);
     }
 
-    // redis takes any unsigned 64-bit number as a cursor. ours are slot positions, so anything past
-    // the end just means "start from the top", same as a stale cursor after the keyspace shrank
+    // any u64 is a valid cursor, past the end just restarts from the top
     private static Long parseCursor(byte[] bytes) {
         if (bytes.length == 0 || bytes.length > 20) {
             return null;

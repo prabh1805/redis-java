@@ -12,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.function.BiFunction;
 
-// REPLICAOF host port / REPLICAOF NO ONE. replies and errors as redis words them
 public class ReplicaofCommand implements Command {
 
     private final ReplicationMaster master;

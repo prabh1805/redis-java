@@ -1,17 +1,15 @@
 package com.prabh.redis.replication;
 
-// the last `capacity` bytes of the replication stream, as a ring. a replica that reconnects asking
-// for an offset still in here gets just the bytes it missed instead of a whole new snapshot
+// ring of the last `capacity` stream bytes, for partial resync
 final class Backlog {
     private final byte[] ring;
-    private long end;      // stream offset just past the newest byte
+    private long end;
 
     Backlog(int capacity) {
         this.ring = new byte[capacity];
     }
 
     void append(byte[] bytes) {
-        // only the newest `capacity` bytes can matter
         int skip = Math.max(0, bytes.length - ring.length);
         long offset = end + skip;
         for (int i = skip; i < bytes.length; ) {
@@ -32,7 +30,7 @@ final class Backlog {
         return end;
     }
 
-    // the stream from `offset` to now, or null if it's already been overwritten (or is in the future)
+    // null if already overwritten
     byte[] from(long offset) {
         if (offset < start() || offset > end) {
             return null;

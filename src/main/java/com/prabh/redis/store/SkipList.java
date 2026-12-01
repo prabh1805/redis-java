@@ -5,8 +5,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
-// sorted by (score, member), members compared byte by byte like memcmp. hand rolled on purpose -
-// same shape as redis's zskiplist, spans included.
+// same shape as redis's zskiplist, spans included
 final class SkipList {
     private static final int MAX_LEVEL = 32;
     private static final double P = 0.25;
@@ -15,8 +14,7 @@ final class SkipList {
         final byte[] member;
         final double score;
         final Node[] next;
-        // span[i] = how many elements next[i] jumps over. adding them up gives a node's rank,
-        // which is what makes ZRANGE 1000 1010 a log n walk instead of 1000 hops
+        // span = how many nodes the link skips, gives O(log n) rank lookups
         final long[] span;
 
         Node(byte[] member, double score, int levels) {
@@ -35,7 +33,6 @@ final class SkipList {
         return length;
     }
 
-    // caller makes sure the member isn't in here already
     void insert(double score, byte[] member) {
         Node[] update = new Node[MAX_LEVEL];
         long[] rank = new long[MAX_LEVEL];
@@ -102,7 +99,6 @@ final class SkipList {
         return true;
     }
 
-    // 0-based, inclusive, caller has already clamped to [0, length)
     List<ScoredMember> byRank(long start, long stop) {
         List<ScoredMember> result = new ArrayList<>();
         Node x = nodeAt(start + 1);
@@ -119,7 +115,6 @@ final class SkipList {
         if (offset < 0 || count == 0) {
             return List.of();
         }
-        // walk to the last node below min, counting ranks as we go
         Node x = head;
         long rank = 0;
         for (int i = level - 1; i >= 0; i--) {
@@ -138,7 +133,6 @@ final class SkipList {
         return result;
     }
 
-    // 1-based like redis. null if there's no such rank
     private Node nodeAt(long rank) {
         if (rank < 1) {
             return null;

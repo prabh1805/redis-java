@@ -41,7 +41,6 @@ public final class Snapshot {
     private Snapshot() {
     }
 
-    // every live key, as a snapshot file's bytes. caller holds the keyspace lock - this is the pause
     public static byte[] serialize(Keyspace keyspace) {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(buf);
@@ -118,14 +117,11 @@ public final class Snapshot {
         out.write(b);
     }
 
-    // loads a snapshot into an empty keyspace; returns the number of keys. a bad checksum or a
-    // truncated file throws rather than starting with part of the data. keys whose deadline has
-    // passed are skipped. caller holds the lock
+    // bad checksum or truncated file throws. expired keys are skipped
     public static int load(Path path, Keyspace keyspace) throws IOException {
         return load(Files.readAllBytes(path), keyspace);
     }
 
-    // same, from bytes that came over the network (a replica's full resync)
     public static int load(byte[] file, Keyspace keyspace) throws IOException {
         if (file.length < MAGIC.length + 1 + 1 + 8) {
             throw new IOException("snapshot too short");

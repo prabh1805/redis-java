@@ -28,7 +28,6 @@ public class BgrewriteaofCommand implements Command {
 
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
-        // the freeze takes the keyspace lock itself, and the handler already holds it - fine, it's reentrant
         if (!rewriter.start()) {
             writer.writeError("ERR Background append only file rewriting already in progress");
             return;

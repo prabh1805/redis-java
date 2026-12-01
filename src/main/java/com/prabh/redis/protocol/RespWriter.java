@@ -10,13 +10,11 @@ public class RespWriter {
     private static final byte[] NULL_BULK = {'$', '-', '1', '\r', '\n'};
     private static final byte[] NULL_ARRAY = {'*', '-', '1', '\r', '\n'};
 
-    // header bytes are built here instead of through a String: "$" + n + "\r\n" turned into a String
-    // and then encoded was ~12% of the CPU in a GET benchmark (RJ-51 profile)
+    // headers built as bytes, going through a String showed up at ~12% cpu
     private final byte[] header = new byte[24];
 
     private final OutputStream out;
 
-    // how many error replies went out - lets the handler tell whether a write actually happened
     private long errors;
 
     public RespWriter(OutputStream out) {
@@ -52,7 +50,6 @@ public class RespWriter {
         out.write(NULL_BULK);
     }
 
-    // for nested replies like SCAN's [cursor, [keys...]] - the caller writes the elements
     public void writeArrayHeader(int length) throws IOException {
         writeHeader('*', length);
     }
@@ -73,13 +70,12 @@ public class RespWriter {
         writeHeader(':', num);
     }
 
-    // type byte, the number in ascii, CRLF - one write, no garbage
     private void writeHeader(char type, long n) throws IOException {
         int len = header(header, type, n);
         out.write(header, 0, len);
     }
 
-    // shared with the AOF encoder. fills `buf` (24 bytes is enough for any long) and returns the length
+    // also used by the aof. 24 bytes fits any long
     public static int header(byte[] buf, char type, long n) {
         int at = buf.length;
         buf[--at] = '\n';

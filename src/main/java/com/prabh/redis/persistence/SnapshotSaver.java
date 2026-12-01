@@ -9,8 +9,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// SAVE / BGSAVE. both freeze the data with the keyspace lock held (no fork in java); SAVE also
-// writes the file before letting go, BGSAVE writes it on another thread
 public class SnapshotSaver {
     private final Keyspace keyspace;
     private final Path path;
@@ -25,7 +23,6 @@ public class SnapshotSaver {
         return path;
     }
 
-    // caller holds the keyspace lock (SAVE runs as a command). everyone waits for the disk too
     public void save() throws IOException {
         write(Snapshot.serialize(keyspace));
     }

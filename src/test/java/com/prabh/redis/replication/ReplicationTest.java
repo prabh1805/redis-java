@@ -187,8 +187,7 @@ class ReplicationTest {
         assertEquals(2, proxy.fullResyncsSeen());
     }
 
-    // RJ-49 regression: a replica connecting while other clients are busy used to kill the event loop
-    // (selectNow() during the selected-key iteration -> ConcurrentModificationException)
+    // a replica connecting while clients are busy used to kill the event loop
     @Test
     void aReplicaJoiningMidLoadDoesNotBreakTheLoop() throws Exception {
         startMaster();

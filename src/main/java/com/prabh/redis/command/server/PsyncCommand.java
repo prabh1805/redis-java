@@ -11,8 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-// PSYNC <replid> <offset> - "?" and -1 for a replica with nothing. the reply goes out through the
-// feeder, not the normal writer, because from here the connection belongs to replication
+// reply goes through the feeder, the connection belongs to replication now
 public class PsyncCommand implements Command {
 
     private final ReplicationMaster master;
@@ -33,7 +32,7 @@ public class PsyncCommand implements Command {
 
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
-        // a replica only applies its master's stream, it doesn't pass it on
+        // no chained replicas
         if (master.isReplica()) {
             writer.writeError("ERR this server is a replica - replicas of replicas aren't supported");
             return;

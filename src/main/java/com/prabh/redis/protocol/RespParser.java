@@ -5,8 +5,7 @@ import com.prabh.redis.net.ByteReader;
 import java.io.IOException;
 import java.util.List;
 
-// the blocking side: reads whatever the socket has, feeds the decoder, hands back whole requests.
-// all the protocol rules live in RespDecoder, shared with the event loop
+// blocking wrapper around RespDecoder
 public class RespParser {
     private final ByteReader byteReader;
     private final RespDecoder decoder = new RespDecoder();
@@ -16,8 +15,7 @@ public class RespParser {
         this.byteReader = byteReader;
     }
 
-    // null when the client has closed cleanly. an empty list means "nothing to run" (blank inline
-    // line, *0, *-1) - the caller sends no reply for those, same as redis
+    // null when the client closed cleanly
     public List<byte[]> readCommand() throws IOException {
         while (true) {
             List<byte[]> command = decoder.next();
@@ -27,7 +25,7 @@ public class RespParser {
             int n = byteReader.readSome(chunk);
             if (n == -1) {
                 if (decoder.idle()) {
-                    return null;          // client closed cleanly, nothing more coming
+                    return null;
                 }
                 throw new IOException("Client disconnected mid-command");
             }
@@ -35,7 +33,6 @@ public class RespParser {
         }
     }
 
-    // bytes of input that made up whole requests - where the AOF loader cuts a torn file
     public long completedBytes() {
         return decoder.completedBytes();
     }

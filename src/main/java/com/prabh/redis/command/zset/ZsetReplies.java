@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-// ZRANGE and ZRANGEBYSCORE answer the same way: members, or member/score pairs with WITHSCORES
 final class ZsetReplies {
     private ZsetReplies() {
     }

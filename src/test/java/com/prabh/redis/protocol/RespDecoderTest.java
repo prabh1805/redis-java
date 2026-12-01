@@ -68,7 +68,7 @@ class RespDecoderTest {
         assertTrue(decoder.idle());
     }
 
-    // RJ-29: a header announcing 16MB used to make the server allocate 16MB on the spot
+    // a 16MB header used to allocate 16MB right away
     @Test
     void aBulkHeaderAloneDoesNotReserveItsFullLength() throws Exception {
         RespDecoder decoder = new RespDecoder();

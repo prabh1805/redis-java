@@ -3,7 +3,6 @@ package com.prabh.redis.store;
 import java.util.HashMap;
 import java.util.List;
 
-// two structures kept in step: the skip list for anything ordered, the map for member -> score in O(1)
 public class ZSetValue implements Value {
 
     private final HashMap<Key, Double> scores = new HashMap<>();
@@ -14,7 +13,6 @@ public class ZSetValue implements Value {
         return Type.ZSET;
     }
 
-    // true if the member is new. an existing member just moves to its new score
     public boolean add(byte[] member, double score) {
         // -0 and 0 are the same score; small zsets in redis read back as "0", so store 0
         score += 0.0;
@@ -54,7 +52,6 @@ public class ZSetValue implements Value {
         return scores.isEmpty();
     }
 
-    // ZRANGE index rules, same as LRANGE: negatives count from the end, clamp, stop inclusive
     public List<ScoredMember> range(long start, long stop) {
         long size = ordered.length();
         if (start < 0) {

@@ -1,14 +1,11 @@
 package com.prabh.redis.util;
 
-// redis's glob matcher (stringmatchlen in util.c), ported line for line so KEYS / SCAN MATCH agree
-// with redis on the odd cases too: [z-a] works backwards, an unclosed [ matches nothing, \ escapes.
-// bytes are signed like C's char on the platforms redis usually runs on
+// port of redis's stringmatchlen so the weird cases match too
 public final class Glob {
     private Glob() {
     }
 
-    // KEYS and SCAN skip matching entirely for a lone "*" - which matters for the empty key, since the
-    // matcher itself says "*" doesn't match "". this is the shortcut they share
+    // lone * skips matching, otherwise the empty key wouldn't match
     public static boolean matchesAll(byte[] pattern) {
         return pattern.length == 1 && pattern[0] == '*';
     }
@@ -43,7 +40,6 @@ public final class Glob {
                         s++;
                         strLen--;
                     }
-                    // nothing after this * matched anywhere in the rest - earlier *s can't help either
                     skipLongerMatches[0] = true;
                     return false;
                 }

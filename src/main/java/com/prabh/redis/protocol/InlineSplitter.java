@@ -4,12 +4,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 
-// port of redis's sdssplitargs: splits an inline command line into arguments.
-//   - whitespace separates arguments
-//   - "double quotes" take \n \r \t \b \a \xHH and \<anything> escapes
-//   - 'single quotes' only take \'
-//   - a closing quote has to be followed by whitespace or the end of the line
-// returns null for unbalanced quotes
+// port of redis's sdssplitargs. null for unbalanced quotes
 final class InlineSplitter {
     private InlineSplitter() {
     }

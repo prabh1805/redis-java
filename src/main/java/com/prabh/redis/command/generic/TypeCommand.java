@@ -29,7 +29,6 @@ public class TypeCommand implements Command {
             writer.writeSimpleString("none");
             return;
         }
-        // enum names are the redis names, just upper case
         writer.writeSimpleString(value.type().name().toLowerCase(Locale.ROOT));
     }
 }

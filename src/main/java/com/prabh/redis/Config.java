@@ -9,7 +9,6 @@ import java.util.Locale;
 public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsync, Path dir, Io io,
                      String replicaOfHost, int replicaOfPort) {
 
-    // how client connections are served - the phase 6 experiment
     public enum Io {
         THREADS,   // a virtual thread per connection, blocking I/O, commands under the keyspace lock
         EVENTLOOP  // one thread, a selector, non-blocking sockets - redis's model
@@ -21,7 +20,7 @@ public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsyn
         boolean appendOnly = false;
         Aof.Fsync fsync = Aof.Fsync.EVERYSEC;
         Path dir = Path.of(".");
-        // the event loop won or tied at every connection count in RJ-46, so it's the default
+        // event loop was never slower in the benchmarks, so it's the default
         Io io = Io.EVENTLOOP;
         String replicaOfHost = null;
         int replicaOfPort = 0;
@@ -32,7 +31,6 @@ public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsyn
             }
             String value = args[++i];
             if (name.equals("--replicaof")) {
-                // two values: host and port
                 if (i + 1 >= args.length) {
                     throw new IllegalArgumentException("--replicaof takes a host and a port");
                 }

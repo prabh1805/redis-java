@@ -19,8 +19,7 @@ public final class Numbers {
     private Numbers() {
     }
 
-    // same rules as redis's string2ll: "0", or optional '-' then a 1-9 digit then digits.
-    // no '+', no spaces, no leading zeros, no "-0". null if it isn't one.
+    // redis's string2ll: no '+', spaces, leading zeros or -0
     public static Long parseLong(byte[] bytes) {
         if (bytes.length == 1 && bytes[0] == '0') {
             return 0L;
@@ -49,8 +48,7 @@ public final class Numbers {
         return value == Long.MIN_VALUE ? null : -value;
     }
 
-    // a score as ZADD reads it (redis's getDoubleFromObject): strtod, but the whole thing has to be
-    // the number, no leading space, no nan, and no overflow/underflow to inf or 0. null if bad
+    // ZADD score: whole string, no nan, no overflow to inf/0
     public static Double parseScore(byte[] bytes) {
         String s = new String(bytes, StandardCharsets.ISO_8859_1);
         if (s.isEmpty() || isCSpace(s.charAt(0))) {
@@ -70,8 +68,7 @@ public final class Numbers {
         return value;
     }
 
-    // a ZRANGEBYSCORE bound, '(' already stripped. redis only checks that strtod stopped at the end of
-    // the C string, so leading spaces are fine, "" is 0, a NUL ends it and 1e400 is just inf
+    // ZRANGEBYSCORE bound: looser, "" is 0 and 1e400 is inf
     public static Double parseRangeBound(byte[] bytes) {
         String s = new String(bytes, StandardCharsets.ISO_8859_1);
         int nul = s.indexOf('\0');
@@ -88,8 +85,7 @@ public final class Numbers {
         return strtod(s.substring(i));
     }
 
-    // redis's d2string: whole numbers up to 2^62 print as integers, the rest as the shortest
-    // digits that read back the same, in fpconv's plain-or-exponent layout
+    // port of redis's d2string
     public static String formatScore(double d) {
         if (Double.isNaN(d)) {
             return "nan";
@@ -103,7 +99,6 @@ public final class Numbers {
         if (d >= (double) (-Long.MAX_VALUE / 2) && d <= (double) (Long.MAX_VALUE / 2) && d == (long) d) {
             return Long.toString((long) d);
         }
-        // Double.toString already gives the shortest round-trip digits (java 19+)
         BigDecimal shortest = new BigDecimal(Double.toString(Math.abs(d))).stripTrailingZeros();
         // java always writes two digits (4.9E-324) even when one reads back the same (5e-324)
         if (shortest.precision() == 2) {
@@ -136,7 +131,6 @@ public final class Numbers {
         return mantissa + "e" + (k + n - 1 < 0 ? "-" : "+") + exp;
     }
 
-    // the strtod forms redis takes, read with java. null if it isn't one of them
     private static Double strtod(String s) {
         Matcher inf = INFINITY.matcher(s);
         if (inf.matches()) {

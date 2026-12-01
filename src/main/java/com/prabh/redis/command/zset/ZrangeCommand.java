@@ -25,8 +25,7 @@ public class ZrangeCommand implements Command {
 
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
-        // only WITHSCORES. BYSCORE / BYLEX / REV / LIMIT are real redis options we don't do,
-        // so they get a syntax error rather than being ignored. options are checked first, like redis
+        // only WITHSCORES. the other redis options are a syntax error, not ignored
         boolean withScores = false;
         for (int i = 4; i < args.size(); i++) {
             if (!ZsetReplies.is(args.get(i), "withscores")) {

@@ -8,7 +8,6 @@ public class ByteReader {
     private byte[] tray = new byte[8192];
     private int position = 0;
     private int filled = 0;
-    // bytes handed out so far - AOF replay uses it to find where the last whole command ended
     private long consumed;
 
     public ByteReader(InputStream source) {
@@ -32,7 +31,6 @@ public class ByteReader {
         return consumed;
     }
 
-    // whatever is available, up to dst.length, blocking only if nothing is buffered. -1 at the end
     public int readSome(byte[] dst) throws IOException {
         if (position >= filled) {
             filled = source.read(tray);

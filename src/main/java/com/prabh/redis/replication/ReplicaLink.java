@@ -15,15 +15,13 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-// the replica's end: a thread that keeps a connection to the master. PSYNC, then a full load or a
-// continue, then every command in the stream applied as it arrives. if the link breaks it waits a
-// second and asks to carry on from where it got to - partial if the master still has those bytes
+// replica side: PSYNC, load or continue, apply the stream. retries every second
 public final class ReplicaLink {
     private final String host;
     private final int port;
     private final Keyspace keyspace;
     private final CommandHandler applier;   // no master, so it never refuses the master's writes
-    private final AofRewriter aofRewriter;  // null without appendonly
+    private final AofRewriter aofRewriter;
     private volatile boolean stopped;
     private volatile Socket socket;
     private volatile String state = "connect";
@@ -47,12 +45,10 @@ public final class ReplicaLink {
         return port;
     }
 
-    // redis's words: connect, connecting, sync, connected
     public String state() {
         return state;
     }
 
-    // how much of the master's stream has been applied here (-1 before the first sync)
     public long offset() {
         return offset;
     }
@@ -68,7 +64,6 @@ public final class ReplicaLink {
             try {
                 s.close();
             } catch (IOException e) {
-                // closing anyway
             }
         }
     }
@@ -117,7 +112,6 @@ public final class ReplicaLink {
         new DataInputStream(in).readFully(snapshot);
         long start = System.nanoTime();
         int keys;
-        // clients wait while the data is swapped - same as redis loading an RDB on a replica
         keyspace.lock().lock();
         try {
             keyspace.clear();
@@ -129,7 +123,7 @@ public final class ReplicaLink {
         offset = newOffset;
         System.out.printf("replication: full resync from %s:%d, %d keys (%d KB) loaded in %d ms%n",
                 host, port, keys, length / 1024, (System.nanoTime() - start) / 1_000_000);
-        // the replica's own AOF has to describe the new data, not what was there before
+        // our aof has to match the new data
         if (aofRewriter != null) {
             aofRewriter.start();
         }

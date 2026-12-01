@@ -24,15 +24,11 @@ public class CommandHandler {
     private final Keyspace keyspace;
     private final CommandRegistry registry;
     private final Stats stats;
-    // null when appendonly is off, and while the AOF itself is being replayed
+    // null when appendonly is off or while replaying
     private final Aof aof;
-    // where this client's last write sits in the AOF; the reply waits until it's written out
     private long aofPosition = -1;
-    // the event loop waits once for a whole batch of clients instead of once per command
     private boolean deferAofWait;
-    // null when nothing replicates from this server
     private final ReplicationMaster master;
-    // set when this connection turned out to be a replica (PSYNC): the I/O layer hands it over
     private ReplicaFeeder handOver;
 
     public CommandHandler(RespWriter respWriter, Keyspace keyspace, CommandRegistry registry) {
@@ -69,12 +65,11 @@ public class CommandHandler {
         } else if (!arityMatches(command.size(), cmd.arity())) {
             respWriter.writeError("ERR wrong number of arguments for '" + name + "' command");
         } else if (cmd.isWrite() && master != null && master.isReplica()) {
-            // clients of a replica only read; the master's stream comes in through a handler without a master
             respWriter.writeError("READONLY You can't write against a read only replica.");
         } else {
             execute(cmd, command);
             if (aofPosition >= 0 && !deferAofWait) {
-                // outside the keyspace lock: other clients keep going while this one waits for the disk
+                // wait for disk outside the lock
                 aof.waitFor(aofPosition);
                 aofPosition = -1;
             }
@@ -82,20 +77,17 @@ public class CommandHandler {
         respWriter.flush();
     }
 
-    // the event loop calls this once: from then on the handler only notes AOF positions and the
-    // loop collects them with takeAofPosition(), waiting once per batch - redis's ordering
+    // event loop collects positions and waits once per batch
     public void deferAofWaits() {
         deferAofWait = true;
     }
 
-    // non-null once this connection has become a replica's feed; the caller stops treating it as a client
     public ReplicaFeeder takeHandOver() {
         ReplicaFeeder feeder = handOver;
         handOver = null;
         return feeder;
     }
 
-    // the furthest AOF position written since the last call, or -1
     public long takeAofPosition() {
         long position = aofPosition;
         aofPosition = -1;
@@ -107,8 +99,7 @@ public class CommandHandler {
         try {
             long errorsBefore = respWriter.errorsWritten();
             cmd.execute(command, keyspace, respWriter);
-            // only writes that went through - a command that answered with an error changed nothing.
-            // the same entries go to the AOF and to the replicas
+            // errors changed nothing, so they're not logged or replicated
             if ((aof != null || master != null) && cmd.isWrite() && respWriter.errorsWritten() == errorsBefore) {
                 List<List<byte[]>> entries = cmd.toLog(command, keyspace);
                 if (aof != null) {
@@ -131,7 +122,7 @@ public class CommandHandler {
         return arity >= 0 ? size == arity : size >= -arity;
     }
 
-    // copied from what real redis sends: name as typed, then args until ~128 bytes are used up
+    // same text as real redis, args cut off around 128 bytes
     private static byte[] unknownCommandError(List<byte[]> command) {
         ByteArrayOutputStream msg = new ByteArrayOutputStream();
         msg.writeBytes("ERR unknown command '".getBytes(StandardCharsets.US_ASCII));

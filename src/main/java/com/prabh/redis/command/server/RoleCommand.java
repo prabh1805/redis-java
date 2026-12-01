@@ -11,8 +11,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
-// ROLE, redis's shape. master: ["master", offset, [[ip, port, offset], ...]]
-//                    replica: ["slave", master host, master port, state, offset]
 public class RoleCommand implements Command {
 
     private final ReplicationMaster master;

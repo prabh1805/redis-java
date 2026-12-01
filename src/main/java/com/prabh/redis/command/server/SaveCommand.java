@@ -8,7 +8,6 @@ import com.prabh.redis.store.Keyspace;
 import java.io.IOException;
 import java.util.List;
 
-// SAVE: snapshot with everyone waiting, disk write included - same as redis's SAVE
 public class SaveCommand implements Command {
 
     private final SnapshotSaver saver;

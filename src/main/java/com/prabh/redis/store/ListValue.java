@@ -22,7 +22,6 @@ public class ListValue implements Value {
         list.addLast(element);
     }
 
-    // null when empty
     public byte[] popLeft() {
         return list.pollFirst();
     }
@@ -39,7 +38,6 @@ public class ListValue implements Value {
         return list.isEmpty();
     }
 
-    // LRANGE rules: negative counts from the end, out of range gets clamped, stop is inclusive
     public List<byte[]> range(long start, long stop) {
         int size = list.size();
         if (start < 0) {
@@ -55,7 +53,6 @@ public class ListValue implements Value {
             return List.of();
         }
         List<byte[]> result = new ArrayList<>((int) (stop - start + 1));
-        // listIterator(i) walks in from whichever end is closer
         ListIterator<byte[]> it = list.listIterator((int) start);
         for (long i = start; i <= stop; i++) {
             result.add(it.next());

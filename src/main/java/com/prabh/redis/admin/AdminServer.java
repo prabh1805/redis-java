@@ -31,23 +31,20 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
-// read-only HTTP window onto the server. writes go through RESP, where they belong.
-// rule for everything in here: never do work proportional to the size of the keyspace
+// read-only http view of the server. rule: never do work proportional to keyspace size
 public class AdminServer {
-    // how much of a key the inspector shows. enough to see what it is, never enough to stall anyone
+    // cap on how much of a key the inspector shows
     static final int MAX_ITEMS = 100;
     static final int MAX_STRING_BYTES = 4096;
     static final int MAX_SCAN_COUNT = 1000;
-    // two minutes of once-a-second snapshots, so a freshly opened page has a history to draw
+    // 2 min of history so a new page has something to draw
     static final int HISTORY = 120;
 
     private final HttpServer http;
     private final Keyspace keyspace;
     private final Stats stats;
 
-    // the last HISTORY snapshots and a running count of how many there have ever been, so each
-    // stream knows which ones it hasn't sent yet. guarded by historyLock - a lock and condition, not
-    // synchronized/wait, because every open page parks a virtual thread here (same reason as Keyspace)
+    // lock + condition instead of wait/notify, every open page parks a virtual thread here
     private final ArrayDeque<String> history = new ArrayDeque<>();
     private long snapshotsTaken;
     private final ReentrantLock historyLock = new ReentrantLock();
@@ -101,8 +98,7 @@ public class AdminServer {
         }
     }
 
-    // GET /api/stream - server-sent events: the history first, then one snapshot a second until the
-    // browser goes away. each stream is its own virtual thread, parked between snapshots
+    // GET /api/stream - SSE, history first then one snapshot a second
     private void stream(HttpExchange exchange) throws IOException {
         exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
         exchange.getResponseHeaders().set("Cache-Control", "no-cache");
@@ -137,11 +133,9 @@ public class AdminServer {
                 out.flush();
             }
         } catch (IOException | InterruptedException e) {
-            // the page was closed - that's the normal way a stream ends
         }
     }
 
-    // GET / - the dashboard, one static file from the classpath
     private void page(HttpExchange exchange) throws IOException {
         if (!exchange.getRequestURI().getPath().equals("/")) {
             sendJson(exchange, 404, "{\"error\":\"not found\"}");
@@ -165,7 +159,6 @@ public class AdminServer {
     String statsJson() {
         int keys;
         int keysWithTtl;
-        // O(1) reads, but they're plain fields guarded by the lock, so take it for a moment
         keyspace.lock().lock();
         try {
             keys = keyspace.size();
@@ -187,12 +180,10 @@ public class AdminServer {
                 + "}";
     }
 
-    // one row of the key browser
     private record KeyRow(byte[] key, String type, long ttl) {
     }
 
-    // GET /api/keys?pattern=&cursor=&count=&type= - one SCAN step. the lock is held for `count`
-    // slots at most, and the JSON is built after it's released
+    // GET /api/keys - one SCAN step, json built after the lock is released
     private void keys(HttpExchange exchange) throws IOException {
         Map<String, byte[]> q = Query.parse(exchange.getRequestURI().getRawQuery());
         byte[] pattern = q.getOrDefault("pattern", new byte[]{'*'});
@@ -227,9 +218,7 @@ public class AdminServer {
         sendJson(exchange, 200, json.append("]}").toString());
     }
 
-    // GET /api/key?key= - the value, by type, capped at MAX_ITEMS / MAX_STRING_BYTES.
-    // under the lock only references are collected (values are never mutated in place byte-wise);
-    // encoding happens after
+    // GET /api/key - collect refs under the lock, encode after
     private void key(HttpExchange exchange) throws IOException {
         Map<String, byte[]> q = Query.parse(exchange.getRequestURI().getRawQuery());
         byte[] name = q.get("key");
@@ -246,7 +235,6 @@ public class AdminServer {
         keyspace.lock().lock();
         try {
             Value value = keyspace.get(key);
-            // nothing gets written to the client while the lock is held - not even a 404
             if (value != null) {
                 type = typeName(value);
                 ttl = ttlSeconds(key);
@@ -327,7 +315,7 @@ public class AdminServer {
         return value.type().name().toLowerCase(Locale.ROOT);
     }
 
-    // same numbers TTL gives: seconds rounded, -1 for none. caller holds the lock
+    // same as TTL, -1 for none
     private long ttlSeconds(Key key) {
         Long deadline = keyspace.expiry(key);
         if (deadline == null) {

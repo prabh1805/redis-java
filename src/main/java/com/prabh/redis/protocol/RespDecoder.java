@@ -5,42 +5,33 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-// RESP requests, decoded from bytes as they turn up. feed() whatever the socket gave you, then call
-// next() until it says null ("need more"). a non-blocking server gets requests in arbitrary pieces,
-// so it can't pull bytes the way a blocking reader does; the blocking parser is now a loop around this.
-//
-// same rules as before: inline commands, 64KB inline limit, 16MB bulk limit, and framing stricter
-// than redis (CRLF checked after lengths and bulk data). once it throws, it's done
+// push decoder: feed() bytes, call next() until it returns null.
+// stricter than redis about CRLF. once it throws it's done
 public class RespDecoder {
     private static final int INLINE_MAX = 64 * 1024;
     private static final int BULK_MAX = 16 * 1024 * 1024;
 
     private enum State { START, INLINE, COUNT, ELEMENT, BULK_LENGTH, LENGTH_LF, BULK_DATA, BULK_CR, BULK_LF }
 
-    // bytes fed but not yet decoded live in buf[start, end)
     private byte[] buf = new byte[4096];
     private int start;
     private int end;
-    // bytes of input that make up whole requests so far - the AOF loader cuts a torn file here
+    // where the aof loader cuts a torn file
     private long completed;
     private long decoded;
 
     private State state = State.START;
-    // length line in progress
     private boolean countLine;
     private long length;
     private boolean sawDigit;
     private boolean negative;
     private boolean firstChar;
-    // array in progress
     private long remaining;
     private List<byte[]> args;
-    // bulk string in progress. starts small and doubles as bytes arrive, never past the declared
-    // length - so a header on its own can't reserve 16MB (RJ-29)
+    // grows as bytes arrive, so a bare 16MB header doesn't allocate 16MB
     private byte[] bulk;
     private int bulkFilled;
     private int bulkLength;
-    // inline line in progress
     private ByteArrayOutputStream line;
     private boolean sawNul;
 
@@ -70,13 +61,12 @@ public class RespDecoder {
         return completed;
     }
 
-    // RJ-29 check: how much memory the bulk string in progress is holding
+    // for tests
     int bulkCapacity() {
         return bulk == null ? 0 : bulk.length;
     }
 
-    // the next whole request, or null if more bytes are needed. an empty list means a request that
-    // asks for nothing (blank inline line, *0, *-1): no reply, as in redis
+    // null = need more. empty list = nothing to run (blank line, *0, *-1)
     public List<byte[]> next() throws ProtocolException {
         while (start < end) {
             switch (state) {
@@ -108,7 +98,6 @@ public class RespDecoder {
                 case LENGTH_LF -> {
                     byte b = buf[start++];
                     decoded++;
-                    // stricter than redis, which just assumes the LF is there
                     if (b != '\n') {
                         throw new ProtocolException("expected LF after length");
                     }
@@ -155,7 +144,7 @@ public class RespDecoder {
                 case BULK_CR -> {
                     byte b = buf[start++];
                     decoded++;
-                    // also stricter than redis, which skips two bytes without looking at them
+                    // redis skips these two bytes without checking
                     if (b != '\r') {
                         throw new ProtocolException("expected CR after bulk string");
                     }
@@ -187,7 +176,6 @@ public class RespDecoder {
         firstChar = true;
     }
 
-    // a length line: digits then CR. a leading '-' only on array counts; anything else is redis's error
     private void lengthByte() throws ProtocolException {
         byte b = buf[start++];
         decoded++;
@@ -212,9 +200,7 @@ public class RespDecoder {
         length = length * 10 + b - '0';
     }
 
-    // one byte of an inline line; the split arguments once the line ends.
-    // redis finds the newline with strchr, which stops at a NUL - so once a NUL shows up the line
-    // never ends for redis and it just waits until 64KB pile up. copying that
+    // redis uses strchr, so after a NUL the line never ends till 64KB. copying that
     private List<byte[]> inlineByte(byte b) throws ProtocolException {
         if (b == '\n' && !sawNul) {
             byte[] bytes = line.toByteArray();
@@ -244,7 +230,6 @@ public class RespDecoder {
         return command;
     }
 
-    // the byte goes back inside an error line, so CR/LF can't go through as they are
     private static char printable(byte b) {
         return b == '\r' || b == '\n' ? ' ' : (char) (b & 0xFF);
     }

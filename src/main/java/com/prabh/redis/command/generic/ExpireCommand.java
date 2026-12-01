@@ -35,7 +35,6 @@ public class ExpireCommand implements Command {
 
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
-        // options come first in redis, even before the seconds are read
         boolean sawOption = false;
         for (int i = 3; i < args.size(); i++) {
             String option = new String(args.get(i), StandardCharsets.ISO_8859_1).toLowerCase(Locale.ROOT);
@@ -56,7 +55,6 @@ public class ExpireCommand implements Command {
             return;
         }
         long now = keyspace.now();
-        // same overflow checks as redis: seconds -> ms, then ms + now
         if (seconds > Long.MAX_VALUE / 1000 || seconds < Long.MIN_VALUE / 1000
                 || seconds * 1000 > Long.MAX_VALUE - now) {
             writer.writeError("ERR invalid expire time in 'expire' command");
@@ -69,7 +67,6 @@ public class ExpireCommand implements Command {
             return;
         }
         long deadline = now + seconds * 1000;
-        // zero or negative: already expired, so it just goes
         if (deadline <= now) {
             keyspace.delete(key);
             writer.writeInteger(1);
@@ -79,7 +76,6 @@ public class ExpireCommand implements Command {
         writer.writeInteger(1);
     }
 
-    // logged as PEXPIREAT with the deadline it really set, or DEL if it removed the key
     @Override
     public List<List<byte[]>> toLog(List<byte[]> args, Keyspace keyspace) {
         return PexpireatCommand.logExpiry(args.get(1), keyspace);

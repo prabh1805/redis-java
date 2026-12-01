@@ -6,20 +6,13 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.random.RandomGenerator;
 
-// lazy expiry never frees a key nobody reads again, so this runs 10 times a second and samples
-// for dead keys the way redis does (activeExpireCycle):
-//   look at 20 random keys with a TTL, delete the expired ones,
-//   and if more than 10% were expired, there are probably plenty more - go again.
-// (it was 25%, the classic rule. redis 6+ uses 10% by default, and under churn 10% left about a third
-// less garbage behind - phase 3 measured it, RJ-51 switched)
-// a mostly-alive sample means it's not worth looking further, so the cost follows how many keys
-// are actually dying, not how many have a TTL. the earlier version scanned them all, every time
+// active expiry like redis: 10x a second sample 20 keys with a TTL, delete the dead ones,
+// go again if more than 10% were dead
 public class ExpiryCollector {
     private static final long INTERVAL_MS = 100;
     private static final int SAMPLE = 20;
-    // redis gives the slow cycle 25% of each tick
     private static final long BUDGET_NANOS = 25_000_000;
-    // checking the clock every round would cost more than the round, redis checks every 16
+    // clock check every 16 rounds like redis
     private static final int CLOCK_CHECK_EVERY = 16;
     private static final long REPORT_EVERY_MS = 5_000;
 
@@ -28,7 +21,6 @@ public class ExpiryCollector {
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(
             runnable -> Thread.ofPlatform().daemon().name("expiry").unstarted(runnable));
 
-    // only touched by the timer thread
     private int cycles;
     private int outOfTime;
     private long totalNanos;
@@ -40,7 +32,6 @@ public class ExpiryCollector {
         this(keyspace, new SplittableRandom());
     }
 
-    // tests pass a seeded random so the sampling is repeatable
     ExpiryCollector(Keyspace keyspace, RandomGenerator random) {
         this.keyspace = keyspace;
         this.random = random;
@@ -54,7 +45,6 @@ public class ExpiryCollector {
         timer.shutdownNow();
     }
 
-    // one cycle, holding the lock throughout like redis's single thread would. returns keys removed
     int runCycle() {
         long start = System.nanoTime();
         int removedNow = 0;
@@ -91,7 +81,6 @@ public class ExpiryCollector {
         report();
     }
 
-    // one line every 5s, only when there was something worth saying
     private void report() {
         long now = System.nanoTime();
         if (now - windowStart < REPORT_EVERY_MS * 1_000_000) {

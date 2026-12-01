@@ -9,8 +9,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-// KEYS pattern: every matching key, in one go, while every other client waits. here because redis
-// has it and because it's the thing SCAN exists to avoid - RJ-39 measures the difference
+// blocks everyone while it walks every key, that's why SCAN exists
 public class KeysCommand implements Command {
 
     @Override

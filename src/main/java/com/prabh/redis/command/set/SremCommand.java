@@ -40,7 +40,6 @@ public class SremCommand implements Command {
                 removed++;
             }
         }
-        // empty set means no key, same as redis
         if (set.isEmpty()) {
             keyspace.delete(key);
         }

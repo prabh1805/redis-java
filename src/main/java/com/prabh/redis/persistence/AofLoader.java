@@ -13,14 +13,11 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 
-// startup: run every command in the AOF again, through the normal command path
 public final class AofLoader {
     private AofLoader() {
     }
 
-    // returns how many commands ran. a file that stops halfway through a command (the process died
-    // mid-write) is cut back to the last whole one, like redis's aof-load-truncated. anything else
-    // broken stops the server - better than starting up with half the data
+    // a torn last command gets cut off (like aof-load-truncated), anything else broken stops startup
     public static long load(Path path, CommandHandler handler) throws IOException {
         if (!Files.exists(path)) {
             return 0;

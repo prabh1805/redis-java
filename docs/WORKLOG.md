@@ -40,7 +40,11 @@ bytes) is compared on a raw socket, byte for byte.
 - Implemented Redis hashes with binary-safe field names, matching Redis's
   observable insertion-order HGETALL output by choosing `LinkedHashMap` over
   `HashMap` after inspecting Redis's listpack encoding behaviour.
-- Test suite: 203 JUnit 5 tests, all green (as of RJ-23).
+- Reproduced Redis's set-encoding behaviour (sorted *intset* for all-integer
+  sets, insertion-ordered *listpack* after the first non-integer, with the
+  conversion preserving sorted order) so `SMEMBERS` output matches Redis 8
+  exactly for small sets — about 15 lines on top of a `LinkedHashSet`.
+- Test suite: 246 JUnit 5 tests, all green (as of RJ-24).
 
 ---
 
@@ -279,3 +283,45 @@ order, and `put` on an existing key keeps its position). Same O(1) operations.
 **Checked:** 203 tests green; 31-command `redis-cli` session identical to real
 Redis; 8 raw-socket cases with `0xFF`, NUL and empty field names/values
 byte-identical.
+
+### RJ-24 — sets
+
+*2026-12-01*
+
+**Commands** (`command/set/`): `SADD` (-3), `SREM` (-3), `SMEMBERS` (2),
+`SISMEMBER` (3). New `SetValue` — `add`/`remove` say whether anything changed
+(that's where SADD/SREM counts come from), `contains`, `members`, `isEmpty`.
+Members go through `Key`, so they're binary-safe. Last member removed → key
+deleted.
+
+**SMEMBERS order — what real Redis actually does.** Redis promises no order,
+but its output is deterministic for small sets, and it depends on the encoding:
+
+| Set | Encoding | SMEMBERS order |
+|---|---|---|
+| `SADD s c a b` | listpack | `c a b` — insertion |
+| `SADD n 30 10 20 -5` | intset | `-5 10 20 30` — numeric |
+| …then `SADD n x` | listpack (converted) | `-5 10 20 30 x` — sorted order kept, then appended |
+| `SADD m b a 3 1` then `2` | listpack | `b a 3 1 2` |
+| `SADD z 5 01 -0 3` | listpack | `01` and `-0` are not canonical integers |
+| > 512 integers or > 128 strings | hashtable | effectively random |
+
+`SetValue` keeps a `LinkedHashSet` plus one flag, "all integers so far". While
+it's set, `members()` sorts numerically; when the first non-integer arrives (or
+the set passes 512, Redis's `set-max-intset-entries`), the set is re-laid in
+sorted order once and the flag drops — exactly the intset → listpack
+conversion. "Integer" uses the same `string2ll` rules as argument parsing,
+which moved from `command/Arguments` to `util/Numbers` so `store` doesn't
+depend on `command`.
+
+Limit, stated plainly: past Redis's thresholds its order comes from hashtable
+iteration, which isn't worth imitating. Ours stays insertion-ordered there.
+
+**Testing-harness bug found on the way:** the side-by-side replay reset both
+servers with `FLUSHALL`, which ours doesn't implement — so ours silently kept
+state between replays. Every earlier replay had run right after a server
+restart, so their diffs stand; the script now restarts our server itself.
+
+**Checked:** 246 tests green (`SetValueTest` pins each ordering case above,
+plus the 512 cut-over and 64-bit bounds); 48-command `redis-cli` session
+identical to real Redis; 7 raw-socket cases with binary members byte-identical.

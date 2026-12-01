@@ -1,9 +1,9 @@
-package com.prabh.redis.command;
+package com.prabh.redis.util;
 
-public final class Arguments {
+public final class Numbers {
     public static final String NOT_AN_INTEGER = "ERR value is not an integer or out of range";
 
-    private Arguments() {
+    private Numbers() {
     }
 
     // same rules as redis's string2ll: "0", or optional '-' then a 1-9 digit then digits.

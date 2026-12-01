@@ -16,6 +16,10 @@ import com.prabh.redis.command.list.LpushCommand;
 import com.prabh.redis.command.list.LrangeCommand;
 import com.prabh.redis.command.list.RpopCommand;
 import com.prabh.redis.command.list.RpushCommand;
+import com.prabh.redis.command.set.SaddCommand;
+import com.prabh.redis.command.set.SismemberCommand;
+import com.prabh.redis.command.set.SmembersCommand;
+import com.prabh.redis.command.set.SremCommand;
 import com.prabh.redis.command.string.GetCommand;
 import com.prabh.redis.command.string.SetCommand;
 import com.prabh.redis.net.ByteReader;
@@ -54,7 +58,8 @@ public class Server {
                 new GetCommand(), new SetCommand(),
                 new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
                 new LrangeCommand(), new LlenCommand(),
-                new HsetCommand(), new HgetCommand(), new HgetallCommand(), new HdelCommand()
+                new HsetCommand(), new HgetCommand(), new HgetallCommand(), new HdelCommand(),
+                new SaddCommand(), new SremCommand(), new SmembersCommand(), new SismemberCommand()
         ));
         while(true){
             Socket clientSocket = server.acceptClient();

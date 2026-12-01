@@ -1,12 +1,12 @@
 package com.prabh.redis.command.list;
 
-import com.prabh.redis.command.Arguments;
 import com.prabh.redis.command.Command;
 import com.prabh.redis.protocol.RespWriter;
 import com.prabh.redis.store.Key;
 import com.prabh.redis.store.Keyspace;
 import com.prabh.redis.store.ListValue;
 import com.prabh.redis.store.Type;
+import com.prabh.redis.util.Numbers;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -33,7 +33,7 @@ public class RpopCommand implements Command {
         }
         Long count = null;
         if (args.size() == 3) {
-            count = Arguments.parseLong(args.get(2));
+            count = Numbers.parseLong(args.get(2));
             if (count == null || count < 0) {
                 writer.writeError("ERR value is out of range, must be positive");
                 return;

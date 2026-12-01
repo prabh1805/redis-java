@@ -2,41 +2,94 @@ package com.prabh.redis.store;
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
 
 public class Keyspace {
     private final ConcurrentHashMap<Key, Value> data = new ConcurrentHashMap<>();
+
+    // only keys with a TTL live here: key -> deadline in unix ms. keys without one cost nothing
+    private final ConcurrentHashMap<Key, Long> expires = new ConcurrentHashMap<>();
+
+    // swappable so tests can move time instead of sleeping
+    private final LongSupplier clock;
 
     // one lock for the whole keyspace: every command runs alone, like redis's single thread.
     // without it 50 clients LPUSHing one key lost 2-4% of the pushes.
     // ReentrantLock not synchronized - synchronized pins virtual threads on java 21
     private final ReentrantLock lock = new ReentrantLock();
 
+    public Keyspace() {
+        this(System::currentTimeMillis);
+    }
+
+    public Keyspace(LongSupplier clock) {
+        this.clock = clock;
+    }
+
     public ReentrantLock lock() {
         return lock;
     }
 
+    public long now() {
+        return clock.getAsLong();
+    }
+
+    // leaves a live key's TTL alone - LPUSH onto a key with a TTL keeps it. SET clears it itself.
+    // an already-expired key goes first, or its old deadline would kill the new value
     public void set(Key key, Value value) {
+        expireIfDue(key);
         data.put(key, value);
     }
 
     public Value get(Key key) {
+        expireIfDue(key);
         return data.get(key);
     }
 
     // null if missing, throws if the key holds some other type
     public Value get(Key key, Type expected) {
-        Value value = data.get(key);
+        Value value = get(key);
         if (value != null && value.type() != expected) {
             throw new WrongTypeException();
         }
         return value;
     }
 
-    public boolean delete(Key key){
+    public boolean delete(Key key) {
+        expireIfDue(key);
+        expires.remove(key);
         return data.remove(key) != null;
     }
 
-    public boolean exists(Key key){
+    public boolean exists(Key key) {
+        expireIfDue(key);
         return data.containsKey(key);
+    }
+
+    // the key has to exist
+    public void setExpiry(Key key, long deadline) {
+        expires.put(key, deadline);
+    }
+
+    // deadline in unix ms, or null for no TTL (or no key)
+    public Long expiry(Key key) {
+        expireIfDue(key);
+        return expires.get(key);
+    }
+
+    // true if there was a TTL to remove
+    public boolean persist(Key key) {
+        expireIfDue(key);
+        return expires.remove(key) != null;
+    }
+
+    // lazy expiry: a key past its deadline gets deleted the moment anything looks at it.
+    // redis counts a key as expired once now > deadline
+    private void expireIfDue(Key key) {
+        Long deadline = expires.get(key);
+        if (deadline != null && clock.getAsLong() > deadline) {
+            expires.remove(key);
+            data.remove(key);
+        }
     }
 }

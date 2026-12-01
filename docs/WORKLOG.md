@@ -56,8 +56,12 @@ bytes) is compared on a raw socket, byte for byte.
 - Type safety across all 20 type-specific commands with the WRONGTYPE check written once;
   an 80-combination matrix test (every type-specific command × every other
   type) plus a byte-level diff of all 80 against Redis.
-- Test suite: 374 JUnit 5 tests across 26 classes, all green, no sockets,
-  fixed seeds (as of RJ-30, phase 2 complete).
+- Key expiry (EXPIRE/TTL/PERSIST/SETEX) matching Redis 8 byte for byte across
+  105 commands run against a live Redis with real time passing — including
+  64-bit overflow boundaries and Redis's nearest-second TTL rounding. Time is
+  injected into the keyspace, so tests run on a controllable clock with no sleeps.
+- Test suite: 414 JUnit 5 tests, all green, no sockets, fixed seeds
+  (as of RJ-34).
 
 ---
 
@@ -532,3 +536,70 @@ verified side by side with real Redis. Known, deliberate differences:
 Carried into later phases: the keyspace lock is the thread-per-connection
 model's answer to atomicity; phase 6 measures it against a single-threaded
 event loop.
+
+---
+
+## Phase 3 — expiry
+
+Phase 3 had an epic but no tickets; three were created with the user's OK:
+RJ-34 (commands + lazy deletion), RJ-35 (naive collector, measured), RJ-36
+(active sampling, measured). Lazy deletion moved into the first ticket because
+expired keys must be invisible from the start — `TTL` -2, `GET` nil — and that
+check *is* lazy deletion.
+
+### RJ-34 — expiry table, EXPIRE TTL PERSIST SETEX, lazy deletion
+
+*2026-12-01*
+
+**Store.** `Keyspace` gets a second map, key → deadline (unix ms), holding only
+keys that have a TTL — a key without one costs nothing extra. Every accessor
+(`get`, typed `get`, `exists`, `delete`, `expiry`, `persist`, and `set`) first
+checks the deadline and deletes the key if it has passed. That's lazy deletion:
+free when nobody looks, but a key nobody touches again is never freed — the
+problem RJ-35/36 exist for.
+
+The clock is a `LongSupplier` passed to `Keyspace` (default
+`System::currentTimeMillis`), so tests move time by assignment — exact
+boundaries, no sleeps, no flakiness.
+
+**Commands.** `EXPIRE` (-3), `TTL` (2), `PERSIST` (2) in `command/generic/`;
+`SETEX` (4) in `command/string/`. `SET` now clears a TTL; adding to a
+collection keeps it (`Keyspace.set` leaves TTLs alone and only `SET`/`SETEX`
+change them, which is how Redis's `setKey` behaves).
+
+**Redis behaviour, probed first:**
+
+| Case | Real Redis |
+|---|---|
+| `TTL` no TTL / missing / expired | `-1` / `-2` / `-2` |
+| `TTL` rounding | nearest second: `(ms + 500) / 1000` — 9.5s left shows `10` |
+| Expired when | `now > deadline` — still there *at* the deadline |
+| `EXPIRE k 0`, `EXPIRE k -5` | key deleted, reply `1` |
+| `EXPIRE missing 10` / `-5` | `0` |
+| `EXPIRE k 9223372036854775` | `ERR invalid expire time in 'expire' command` (×1000 overflows) |
+| `EXPIRE k 9223372036854774` | same error (×1000 fits, + now overflows) |
+| `EXPIRE k -9223372036854776` | same error (below `LLONG_MIN / 1000`) |
+| `EXPIRE k x BOGUS` | `ERR Unsupported option BOGUS` — options parsed before seconds |
+| `SETEX s 0 v`, `SETEX s -1 v` | `ERR invalid expire time in 'setex' command` |
+| `SETEX s 9223372036854774 v` | `OK`, and the key is gone: Redis 8 doesn't overflow-check `ms + now`, the deadline wraps negative and counts as already expired. Java's `long` wraps identically, so this matches exactly |
+| `RPUSH` onto a key with a TTL | TTL kept |
+| `SET` onto a key with a TTL | TTL cleared |
+| Last element popped | key and TTL gone; a later push starts with no TTL |
+| `DEL` / `EXPIRE` / `PERSIST` on an expired-but-uncollected key | `0` — it's already gone |
+| `LPUSH` onto an expired string | creates a list, no WRONGTYPE |
+
+**Bug caught before it shipped.** The first version of `SET` wrote the value
+and then cleared the TTL. On a key whose TTL had passed but that nothing had
+collected yet, the clear step saw the stale deadline and deleted the value that
+had just been written: `SET k new` → `OK`, `GET k` → nil. `set()` now expires
+a stale key before writing. Regression tests at both levels (`KeyspaceTest`,
+`ExpiryCommandsTest`) — reintroducing the bug fails both.
+
+**Deliberate difference:** `EXPIRE`'s `NX XX GT LT` options are `ERR syntax
+error` (not built). Any other word gets Redis's exact
+`ERR Unsupported option <word>`, CR/LF-sanitised like Redis. The quoting helper
+moved from `CommandHandler` to `util/ErrorText` so both use it.
+
+**Checked:** `mvn clean test` — 414 tests; **105-command raw-socket run against
+real Redis, with real time passing (0.6s and 1.2s sleeps), byte-identical**;
+30-command `redis-cli` session identical except the deliberate `EXPIRE … NX`.

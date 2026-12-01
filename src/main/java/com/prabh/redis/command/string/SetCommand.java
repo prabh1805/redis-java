@@ -24,7 +24,10 @@ public class SetCommand implements Command {
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
         if (args.size() == 3) {
-            keyspace.set(new Key(args.get(1)), new StringValue(args.get(2)));
+            Key key = new Key(args.get(1));
+            keyspace.set(key, new StringValue(args.get(2)));
+            // a plain SET drops whatever TTL the key had
+            keyspace.persist(key);
             writer.writeSimpleString("OK");
         }else{
             writer.writeError("ERR syntax error");

@@ -3,6 +3,7 @@ package com.prabh.redis.command;
 import com.prabh.redis.protocol.RespWriter;
 import com.prabh.redis.store.Keyspace;
 import com.prabh.redis.store.WrongTypeException;
+import com.prabh.redis.util.ErrorText;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -59,7 +60,7 @@ public class CommandHandler {
     private static byte[] unknownCommandError(List<byte[]> command) {
         ByteArrayOutputStream msg = new ByteArrayOutputStream();
         msg.writeBytes("ERR unknown command '".getBytes(StandardCharsets.US_ASCII));
-        writeQuoted(msg, command.get(0), QUOTE_LIMIT);
+        ErrorText.appendClientBytes(msg, command.get(0), QUOTE_LIMIT);
         msg.write('\'');
         if (command.size() == 1) {
             return msg.toByteArray();
@@ -68,21 +69,10 @@ public class CommandHandler {
         ByteArrayOutputStream quotedArgs = new ByteArrayOutputStream();
         for (int i = 1; i < command.size() && quotedArgs.size() < QUOTE_LIMIT; i++) {
             quotedArgs.write('\'');
-            writeQuoted(quotedArgs, command.get(i), QUOTE_LIMIT - quotedArgs.size() + 1);
+            ErrorText.appendClientBytes(quotedArgs, command.get(i), QUOTE_LIMIT - quotedArgs.size() + 1);
             quotedArgs.writeBytes(new byte[]{'\'', ' '});
         }
         msg.writeBytes(quotedArgs.toByteArray());
         return msg.toByteArray();
-    }
-
-    // redis stops at a NUL (it's a C string there) and swaps CR/LF for spaces
-    private static void writeQuoted(ByteArrayOutputStream out, byte[] bytes, int limit) {
-        for (int i = 0; i < bytes.length && i < limit; i++) {
-            byte b = bytes[i];
-            if (b == 0) {
-                return;
-            }
-            out.write(b == '\r' || b == '\n' ? ' ' : b);
-        }
     }
 }

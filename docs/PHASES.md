@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1 and 2 done. Phase 3 next — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1 and 2 done. Phase 3 in progress — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -132,13 +132,15 @@ cases, 374 JUnit tests green. Details in [WORKLOG.md](WORKLOG.md).
 - Active sampling — Redis's adaptive probabilistic sweep, and why the
   25%-retry loop is the clever part
 
-**Build**
+**Build** (tickets RJ-34..36, evidence in [WORKLOG.md](WORKLOG.md))
 
-- `EXPIRE` `TTL` `PERSIST` `SETEX`
-- Separate expiry table: key → expiry timestamp
-- Naive full scan **first**, deliberately
-- Measure it with a million keys, watch it fall over
-- Replace with lazy deletion plus active sampling at 10Hz
+- [x] `EXPIRE` `TTL` `PERSIST` `SETEX` (RJ-34)
+- [x] Separate expiry table: key → expiry timestamp (RJ-34)
+- [x] Lazy deletion — an expired key is deleted the moment anything touches it.
+      Pulled forward into RJ-34: expired keys have to be invisible from day one
+- [ ] Naive full scan **first**, deliberately (RJ-35)
+- [ ] Measure it with a million keys, watch it fall over (RJ-35)
+- [ ] Replace the scan with active sampling at 10Hz; before/after numbers (RJ-36)
 
 **Done when:** a million keys with TTLs are collected steadily, with no CPU
 spike and no unbounded memory growth. The before/after numbers from the naive

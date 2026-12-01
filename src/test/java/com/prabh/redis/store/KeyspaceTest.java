@@ -38,4 +38,76 @@ class KeyspaceTest {
         assertThrows(WrongTypeException.class, () -> keyspace.get(key, Type.HASH));
         assertSame(value, keyspace.get(key));
     }
+
+    // ---- expiry. time only moves when the test says so ----
+
+    private long now = 1_764_000_000_000L;
+    private final Keyspace timed = new Keyspace(() -> now);
+    private final Key k = new Key("k".getBytes());
+
+    @Test
+    void aKeyIsStillThereAtItsDeadlineAndGoneOneMsLater() {
+        timed.set(k, new StringValue("v".getBytes()));
+        timed.setExpiry(k, now + 1000);
+
+        now += 1000;
+        assertTrue(timed.exists(k));
+        now += 1;
+        assertFalse(timed.exists(k));
+        assertNull(timed.get(k));
+        assertNull(timed.expiry(k));
+    }
+
+    @Test
+    void everyAccessorExpiresLazily() {
+        for (Runnable access : new Runnable[]{() -> timed.get(k), () -> timed.get(k, Type.STRING),
+                () -> timed.exists(k), () -> timed.expiry(k), () -> timed.persist(k)}) {
+            timed.set(k, new StringValue("v".getBytes()));
+            timed.setExpiry(k, now - 1);
+            access.run();
+            assertNull(timed.expiry(k));
+            assertFalse(timed.exists(k));
+        }
+    }
+
+    @Test
+    void deleteOfAnExpiredKeyReportsNothingDeleted() {
+        timed.set(k, new StringValue("v".getBytes()));
+        timed.setExpiry(k, now - 1);
+        assertFalse(timed.delete(k));
+    }
+
+    @Test
+    void setKeepsTheTtlOfALiveKey() {
+        timed.set(k, new ListValue());
+        timed.setExpiry(k, now + 5000);
+        timed.set(k, new ListValue());
+        assertEquals(now + 5000, timed.expiry(k));
+    }
+
+    // found while writing SET: the old deadline used to delete the value that had just been written
+    @Test
+    void setOnAnExpiredKeyStartsFreshWithNoTtl() {
+        timed.set(k, new StringValue("old".getBytes()));
+        timed.setExpiry(k, now - 1);
+
+        timed.set(k, new StringValue("new".getBytes()));
+
+        assertNull(timed.expiry(k));
+        assertEquals("new", new String(((StringValue) timed.get(k)).bytes()));
+    }
+
+    @Test
+    void deleteAndPersistDropTheTtl() {
+        timed.set(k, new StringValue("v".getBytes()));
+        timed.setExpiry(k, now + 5000);
+        assertTrue(timed.persist(k));
+        assertFalse(timed.persist(k));
+        assertNull(timed.expiry(k));
+
+        timed.setExpiry(k, now + 5000);
+        timed.delete(k);
+        timed.set(k, new StringValue("v".getBytes()));
+        assertNull(timed.expiry(k));
+    }
 }

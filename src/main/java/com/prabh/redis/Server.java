@@ -6,6 +6,9 @@ import com.prabh.redis.command.connection.EchoCommand;
 import com.prabh.redis.command.connection.PingCommand;
 import com.prabh.redis.command.generic.DelCommand;
 import com.prabh.redis.command.generic.ExistsCommand;
+import com.prabh.redis.command.generic.ExpireCommand;
+import com.prabh.redis.command.generic.PersistCommand;
+import com.prabh.redis.command.generic.TtlCommand;
 import com.prabh.redis.command.generic.TypeCommand;
 import com.prabh.redis.command.hash.HdelCommand;
 import com.prabh.redis.command.hash.HgetCommand;
@@ -23,6 +26,7 @@ import com.prabh.redis.command.set.SmembersCommand;
 import com.prabh.redis.command.set.SremCommand;
 import com.prabh.redis.command.string.GetCommand;
 import com.prabh.redis.command.string.SetCommand;
+import com.prabh.redis.command.string.SetexCommand;
 import com.prabh.redis.command.zset.ZaddCommand;
 import com.prabh.redis.command.zset.ZrangeCommand;
 import com.prabh.redis.command.zset.ZrangebyscoreCommand;
@@ -61,7 +65,8 @@ public class Server {
         CommandRegistry commandRegistry = new CommandRegistry(List.of(
                 new PingCommand(), new EchoCommand(),
                 new DelCommand(), new ExistsCommand(), new TypeCommand(),
-                new GetCommand(), new SetCommand(),
+                new ExpireCommand(), new TtlCommand(), new PersistCommand(),
+                new GetCommand(), new SetCommand(), new SetexCommand(),
                 new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
                 new LrangeCommand(), new LlenCommand(),
                 new HsetCommand(), new HgetCommand(), new HgetallCommand(), new HdelCommand(),

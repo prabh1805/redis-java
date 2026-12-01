@@ -1,6 +1,13 @@
 package com.prabh.redis;
 
 import com.prabh.redis.command.CommandHandler;
+import com.prabh.redis.command.CommandRegistry;
+import com.prabh.redis.command.connection.EchoCommand;
+import com.prabh.redis.command.connection.PingCommand;
+import com.prabh.redis.command.generic.DelCommand;
+import com.prabh.redis.command.generic.ExistsCommand;
+import com.prabh.redis.command.string.GetCommand;
+import com.prabh.redis.command.string.SetCommand;
 import com.prabh.redis.net.ByteReader;
 import com.prabh.redis.protocol.ProtocolException;
 import com.prabh.redis.protocol.RespParser;
@@ -30,6 +37,11 @@ public class Server {
         Server server = new Server();
         Keyspace keyspace = new Keyspace();
         System.out.println("Listening on port " + server.serverSocket.getLocalPort());
+        CommandRegistry commandRegistry = new CommandRegistry(List.of(
+                new PingCommand(), new EchoCommand(),
+                new DelCommand(), new ExistsCommand(),
+                new GetCommand(), new SetCommand()
+        ));
         while(true){
             Socket clientSocket = server.acceptClient();
 
@@ -39,7 +51,7 @@ public class Server {
                     ByteReader reader = new ByteReader(clientSocket.getInputStream());
                     RespParser parser = new RespParser(reader);
                     RespWriter respWriter = new RespWriter(out);
-                    CommandHandler handler = new CommandHandler(respWriter, keyspace);
+                    CommandHandler handler = new CommandHandler(respWriter, keyspace, commandRegistry);
 
                     try {
                         while (true) {

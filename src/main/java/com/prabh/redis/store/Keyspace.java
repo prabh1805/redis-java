@@ -3,13 +3,14 @@ package com.prabh.redis.store;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class Keyspace {
-    private final ConcurrentHashMap<Key, byte[]> data = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Key, Value> data = new ConcurrentHashMap<>();
 
-    public void set(Key key, byte[] value) {
+    public void set(Key key, Value value) {
         data.put(key, value);
     }
-    public byte[] get(Key key) {
-        return data.getOrDefault(key, null);
+
+    public Value get(Key key) {
+        return data.get(key);
     }
 
     public boolean delete(Key key){

@@ -8,6 +8,10 @@ public class StringValue implements Value {
         this.value = value;
     }
 
+    public byte[] bytes() {
+        return value;
+    }
+
     @Override
     public Type type() {
         return Type.STRING;

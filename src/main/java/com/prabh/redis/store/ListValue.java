@@ -4,11 +4,7 @@ import java.util.LinkedList;
 
 public class ListValue implements Value {
 
-    private LinkedList<byte[]> list = new LinkedList<>();
-
-    public ListValue(LinkedList<byte[]> value) {
-        this.list = value;
-    }
+    private final LinkedList<byte[]> list = new LinkedList<>();
 
     @Override
     public Type type() {

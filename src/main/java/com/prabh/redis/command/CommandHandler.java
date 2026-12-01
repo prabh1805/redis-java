@@ -66,15 +66,18 @@ public class CommandHandler {
         Command cmd = registry.get(name);
         if (cmd == null) {
             respWriter.writeError(unknownCommandError(command));
-        } else if (arityMatches(command.size(), cmd.arity())) {
+        } else if (!arityMatches(command.size(), cmd.arity())) {
+            respWriter.writeError("ERR wrong number of arguments for '" + name + "' command");
+        } else if (cmd.isWrite() && master != null && master.isReplica()) {
+            // clients of a replica only read; the master's stream comes in through a handler without a master
+            respWriter.writeError("READONLY You can't write against a read only replica.");
+        } else {
             execute(cmd, command);
             if (aofPosition >= 0 && !deferAofWait) {
                 // outside the keyspace lock: other clients keep going while this one waits for the disk
                 aof.waitFor(aofPosition);
                 aofPosition = -1;
             }
-        } else {
-            respWriter.writeError("ERR wrong number of arguments for '" + name + "' command");
         }
         respWriter.flush();
     }

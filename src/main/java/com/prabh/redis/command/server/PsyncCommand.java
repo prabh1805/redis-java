@@ -33,6 +33,11 @@ public class PsyncCommand implements Command {
 
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
+        // a replica only applies its master's stream, it doesn't pass it on
+        if (master.isReplica()) {
+            writer.writeError("ERR this server is a replica - replicas of replicas aren't supported");
+            return;
+        }
         Long offset = Numbers.parseLong(args.get(2));
         if (offset == null) {
             writer.writeError(Numbers.NOT_AN_INTEGER);

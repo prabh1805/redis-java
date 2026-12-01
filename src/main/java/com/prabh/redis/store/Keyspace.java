@@ -8,11 +8,11 @@ import java.util.random.RandomGenerator;
 
 public class Keyspace {
     // a slot table rather than a hash map so SCAN has something stable to walk. guarded by the lock
-    private final KeyTable data = new KeyTable();
+    private KeyTable data = new KeyTable();
 
     // only keys with a TTL live here: key -> deadline in unix ms. keys without one cost nothing.
     // guarded by the lock below, like everything else a command touches
-    private final ExpiryTable expires = new ExpiryTable();
+    private ExpiryTable expires = new ExpiryTable();
 
     // swappable so tests can move time instead of sleeping
     private final LongSupplier clock;
@@ -88,6 +88,12 @@ public class Keyspace {
     public boolean persist(Key key) {
         expireIfDue(key);
         return expires.remove(key);
+    }
+
+    // everything gone - a replica does this before loading the master's snapshot. caller holds the lock
+    public void clear() {
+        data = new KeyTable();
+        expires = new ExpiryTable();
     }
 
     // like redis's DBSIZE this counts expired keys nothing has cleaned up yet

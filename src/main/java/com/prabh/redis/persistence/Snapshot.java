@@ -122,7 +122,11 @@ public final class Snapshot {
     // truncated file throws rather than starting with part of the data. keys whose deadline has
     // passed are skipped. caller holds the lock
     public static int load(Path path, Keyspace keyspace) throws IOException {
-        byte[] file = Files.readAllBytes(path);
+        return load(Files.readAllBytes(path), keyspace);
+    }
+
+    // same, from bytes that came over the network (a replica's full resync)
+    public static int load(byte[] file, Keyspace keyspace) throws IOException {
         if (file.length < MAGIC.length + 1 + 1 + 8) {
             throw new IOException("snapshot too short");
         }

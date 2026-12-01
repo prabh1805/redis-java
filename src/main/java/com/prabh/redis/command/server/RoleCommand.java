@@ -3,6 +3,7 @@ package com.prabh.redis.command.server;
 import com.prabh.redis.command.Command;
 import com.prabh.redis.protocol.RespWriter;
 import com.prabh.redis.replication.ReplicaFeeder;
+import com.prabh.redis.replication.ReplicaLink;
 import com.prabh.redis.replication.ReplicationMaster;
 import com.prabh.redis.store.Keyspace;
 
@@ -11,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 // ROLE, redis's shape. master: ["master", offset, [[ip, port, offset], ...]]
+//                    replica: ["slave", master host, master port, state, offset]
 public class RoleCommand implements Command {
 
     private final ReplicationMaster master;
@@ -31,6 +33,16 @@ public class RoleCommand implements Command {
 
     @Override
     public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) throws IOException {
+        ReplicaLink link = master.link();
+        if (link != null) {
+            writer.writeArrayHeader(5);
+            writer.writeBulkString("slave".getBytes(StandardCharsets.US_ASCII));
+            writer.writeBulkString(link.host().getBytes(StandardCharsets.US_ASCII));
+            writer.writeInteger(link.port());
+            writer.writeBulkString(link.state().getBytes(StandardCharsets.US_ASCII));
+            writer.writeInteger(link.offset());
+            return;
+        }
         writer.writeArrayHeader(3);
         writer.writeBulkString("master".getBytes(StandardCharsets.US_ASCII));
         writer.writeInteger(master.offset());

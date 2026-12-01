@@ -24,6 +24,8 @@ public final class ReplicationMaster {
     private final Backlog backlog = new Backlog(BACKLOG_BYTES);
     private final List<ReplicaFeeder> replicas = new CopyOnWriteArrayList<>();
     private final Keyspace keyspace;
+    // set while this server is itself a replica: then clients can only read
+    private volatile ReplicaLink link;
 
     public ReplicationMaster(Keyspace keyspace) {
         this.keyspace = keyspace;
@@ -93,6 +95,37 @@ public final class ReplicationMaster {
     void detach(ReplicaFeeder feeder) {
         if (replicas.remove(feeder)) {
             System.out.printf("replication: replica %s gone%n", feeder.address());
+        }
+    }
+
+    public boolean isReplica() {
+        return link != null;
+    }
+
+    public ReplicaLink link() {
+        return link;
+    }
+
+    // REPLICAOF host port. stops following anyone else first
+    public void follow(ReplicaLink newLink) {
+        ReplicaLink old = link;
+        if (old != null) {
+            old.stop();
+        }
+        for (ReplicaFeeder r : replicas) {
+            r.stop();
+        }
+        link = newLink;
+        newLink.start();
+    }
+
+    // REPLICAOF NO ONE: keep the data, stop following, start a history of our own
+    public void stopFollowing() {
+        ReplicaLink old = link;
+        link = null;
+        if (old != null) {
+            old.stop();
+            startNewHistory();
         }
     }
 

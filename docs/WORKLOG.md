@@ -112,7 +112,11 @@ bytes) is compared on a raw socket, byte for byte.
   connections 28 ms vs 55–124 ms — and explained why (a single lock gives
   threads overhead without parallelism). Found and fixed a hang at 1,000
   connections caused by Java's default accept backlog of 50.
-- Test suite: 551 JUnit 5 tests, all green (as of RJ-47).
+- Built master→replica replication with full and partial resync (replication
+  ID + byte offsets + a 1 MB ring-buffer backlog, Redis's PSYNC shape), slow
+  replicas isolated on their own feeder threads, and tested link failure with an
+  in-test TCP proxy that cuts connections.
+- Test suite: 555 JUnit 5 tests, all green (as of RJ-48).
 
 ---
 
@@ -1503,6 +1507,49 @@ in both I/O models: raw `PSYNC ? -1` → `+FULLRESYNC <id> 63` + a 61-byte
 snapshot, a write from another client arrives on the stream, `ROLE` shows the
 replica, and reconnecting at offset 63 → `+CONTINUE` + exactly the 27 missed
 bytes.
+
+### RJ-48 — the replica side
+
+*2026-12-01*
+
+- **`REPLICAOF host port`** / **`REPLICAOF NO ONE`** (arity 3) and
+  **`--replicaof host port`** at startup. Replies checked against real Redis:
+  `+OK`, `+OK Already connected to specified master`, `ERR Invalid master port`;
+  `NO ONE` keeps the data, stops following and starts a new replication history.
+- **`ReplicaLink`**, one thread: connect, `PSYNC <replid> <offset>` (`? -1` the
+  first time), then either `+FULLRESYNC` — clear the keyspace and load the
+  snapshot under the lock, as Redis loads an RDB — or `+CONTINUE`. Then the
+  stream is fed through a `RespDecoder` and each command applied by a handler
+  with no master of its own; the offset advances by each whole command's bytes.
+  If the link drops it waits a second and asks to continue from its offset.
+- **Read-only:** a client write on a replica gets Redis's exact
+  `READONLY You can't write against a read only replica.` The master's stream
+  arrives through a separate handler, so it's never refused.
+- **`ROLE`** on a replica: `["slave", host, port, state, offset]`, states as
+  Redis names them (`connect`, `connecting`, `sync`, `connected`).
+- With appendonly on, a replica rewrites its own AOF after a full resync, so the
+  file describes the new data (one shared rewriter, so it can't overlap a
+  `BGREWRITEAOF`).
+
+**Deliberate differences from Redis:**
+- *Expiry on replicas.* Redis replicas never expire keys themselves; they wait
+  for the master's `DEL`. Ours run their own expiry — safe because every TTL in
+  the stream is an absolute timestamp (`PEXPIREAT`), so both sides expire at the
+  same moment on the same clock. Across machines, clock skew would show up as
+  slightly different expiry moments.
+- *No chained replication:* `PSYNC` against a replica is refused.
+
+**Checked:** 555 tests — `ReplicationTest` runs a real master event loop and a
+real replica link in one JVM, the replica talking to the master through a
+proxy the test can cut: a new replica gets all five types and TTLs, then every
+later write and delete; client writes on the replica are refused until
+`REPLICAOF NO ONE`; **a cut link reconnects with a partial resync** (one
+reconnect, still one `+FULLRESYNC` total); **falling further behind than the
+1 MB backlog** (1.6 MB written while the proxy refuses connections) ends in a
+second full resync with all data present. Live with two servers (6379 master,
+6382 replica): full resync at startup, types and TTL across, live `SET`/`DEL`
+arrive, `READONLY`, `ROLE` offsets equal on both sides, every `REPLICAOF`
+reply.
 
 ---
 

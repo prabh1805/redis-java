@@ -51,6 +51,8 @@ import com.prabh.redis.command.server.SaveCommand;
 import com.prabh.redis.command.server.PsyncCommand;
 import com.prabh.redis.command.server.RoleCommand;
 import com.prabh.redis.replication.ReplicaFeeder;
+import com.prabh.redis.replication.ReplicaLink;
+import com.prabh.redis.command.server.ReplicaofCommand;
 import com.prabh.redis.replication.ReplicationMaster;
 import com.prabh.redis.command.server.BgrewriteaofCommand;
 import com.prabh.redis.protocol.ProtocolException;
@@ -71,6 +73,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 
 public class Server {
     ServerSocket serverSocket;
@@ -132,13 +136,27 @@ public class Server {
         SnapshotSaver saver = new SnapshotSaver(keyspace, snapshotPath);
         commands.add(new SaveCommand(saver));
         commands.add(new BgsaveCommand(saver));
-        commands.add(new BgrewriteaofCommand(new AofRewriter(keyspace, aof, config.dir().resolve("appendonly.aof"))));
+        // one rewriter, so BGREWRITEAOF and a replica's post-sync rewrite can't run at the same time
+        AofRewriter aofRewriter = new AofRewriter(keyspace, aof, config.dir().resolve("appendonly.aof"));
+        commands.add(new BgrewriteaofCommand(aofRewriter));
         ReplicationMaster master = new ReplicationMaster(keyspace);
         commands.add(new PsyncCommand(master));
         commands.add(new RoleCommand(master));
-        CommandRegistry commandRegistry = new CommandRegistry(commands);
-        new ExpiryCollector(keyspace).start();
+        AofRewriter rewriter = aof == null ? null : aofRewriter;
+        // the master's stream is applied by a handler with no master of its own, so it's never READONLY
+        // and never propagated further. it does keep this server's AOF up to date
+        AtomicReference<CommandRegistry> registryRef = new AtomicReference<>();
         Stats stats = new Stats();
+        BiFunction<String, Integer, ReplicaLink> newLink = (host, port) -> new ReplicaLink(host, port, keyspace,
+                new CommandHandler(new RespWriter(OutputStream.nullOutputStream()), keyspace, registryRef.get(), stats, appendOnly),
+                rewriter);
+        commands.add(new ReplicaofCommand(master, newLink));
+        CommandRegistry commandRegistry = new CommandRegistry(commands);
+        registryRef.set(commandRegistry);
+        if (config.replicaOfHost() != null) {
+            master.follow(newLink.apply(config.replicaOfHost(), config.replicaOfPort()));
+        }
+        new ExpiryCollector(keyspace).start();
         stats.start();
         AdminServer admin = new AdminServer(config.adminPort(), keyspace, stats);
         admin.start();

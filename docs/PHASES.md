@@ -261,10 +261,10 @@ result, not a preference.
 
 - [x] Master side: command stream to replicas, 1 MB backlog, `PSYNC` full and
       partial resync, `ROLE` (RJ-47)
-- [ ] `REPLICAOF` — replica connects to master (RJ-48)
-- [ ] Full resync on the replica: load the snapshot, then apply the stream (RJ-48)
-- [ ] Partial resync via offsets after a broken link (RJ-48)
-- [ ] Replica serves reads, refuses writes (RJ-48)
+- [x] `REPLICAOF` — replica connects to master (RJ-48)
+- [x] Full resync on the replica: load the snapshot, then apply the stream (RJ-48)
+- [x] Partial resync via offsets after a broken link (RJ-48)
+- [x] Replica serves reads, refuses writes (RJ-48)
 - [ ] Under load: consistency, kill/restart recovery, lag (RJ-49)
 
 **Done when:** a replica stays consistent with a master under sustained writes,

@@ -6,7 +6,8 @@ import java.nio.file.Path;
 import java.util.Locale;
 
 // command line, redis-server style: --port 6379 --appendonly yes --appendfsync everysec --dir .
-public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsync, Path dir, Io io) {
+public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsync, Path dir, Io io,
+                     String replicaOfHost, int replicaOfPort) {
 
     // how client connections are served - the phase 6 experiment
     public enum Io {
@@ -22,12 +23,23 @@ public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsyn
         Path dir = Path.of(".");
         // the event loop won or tied at every connection count in RJ-46, so it's the default
         Io io = Io.EVENTLOOP;
+        String replicaOfHost = null;
+        int replicaOfPort = 0;
         for (int i = 0; i < args.length; i++) {
             String name = args[i];
             if (i + 1 >= args.length) {
                 throw new IllegalArgumentException("missing value for " + name);
             }
             String value = args[++i];
+            if (name.equals("--replicaof")) {
+                // two values: host and port
+                if (i + 1 >= args.length) {
+                    throw new IllegalArgumentException("--replicaof takes a host and a port");
+                }
+                replicaOfHost = value;
+                replicaOfPort = Integer.parseInt(args[++i]);
+                continue;
+            }
             switch (name) {
                 case "--port" -> port = Integer.parseInt(value);
                 case "--admin-port" -> adminPort = Integer.parseInt(value);
@@ -38,7 +50,7 @@ public record Config(int port, int adminPort, boolean appendOnly, Aof.Fsync fsyn
                 default -> throw new IllegalArgumentException("unknown option " + name);
             }
         }
-        return new Config(port, adminPort, appendOnly, fsync, dir, io);
+        return new Config(port, adminPort, appendOnly, fsync, dir, io, replicaOfHost, replicaOfPort);
     }
 
     private static boolean yesNo(String name, String value) {

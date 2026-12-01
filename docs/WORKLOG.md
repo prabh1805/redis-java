@@ -32,8 +32,8 @@ bytes) is compared on a raw socket, byte for byte.
 - Found a data race with `redis-benchmark` (50 clients × 100k LPUSH to one key
   lost 2–4% of writes under thread-per-connection); fixed with a keyspace-wide
   lock that gives every command Redis's atomicity, held only while the reply is
-  built in memory — 0 lost writes and ~143k LPUSH/s afterwards. A regression test
-  reproduces the loss when the lock is removed.
+  built in memory — 0 lost writes and ~143k LPUSH/s afterwards. Two regression
+  tests (pushes alone; pops racing pushes) fail every run with the lock removed.
 - Implemented Redis lists (LPUSH/RPUSH/LPOP/RPOP with count/LRANGE/LLEN) with
   replies byte-identical to Redis 8.10 across 45+ edge cases (negative and
   out-of-range indices, start > stop, 64-bit overflow, strict integer parsing).
@@ -53,10 +53,11 @@ bytes) is compared on a raw socket, byte for byte.
   formatting to Java: 347-command differential run against Redis byte-identical
   apart from two documented cases; score text identical for 99.85% of 10,000
   random doubles (every difference round-trips to the same double).
-- Type safety across 25 commands with the WRONGTYPE check written exactly once;
+- Type safety across all 20 type-specific commands with the WRONGTYPE check written once;
   an 80-combination matrix test (every type-specific command × every other
   type) plus a byte-level diff of all 80 against Redis.
-- Test suite: 390 JUnit 5 tests, all green (as of RJ-26).
+- Test suite: 374 JUnit 5 tests across 26 classes, all green, no sockets,
+  fixed seeds (as of RJ-30, phase 2 complete).
 
 ---
 
@@ -334,7 +335,7 @@ servers with `FLUSHALL`, which ours doesn't implement — so ours silently kept
 state between replays. Every earlier replay had run right after a server
 restart, so their diffs stand; the script now restarts our server itself.
 
-**Checked:** 246 tests green (`SetValueTest` pins each ordering case above,
+**Checked:** 224 tests green (`SetValueTest` pins each ordering case above,
 plus the 512 cut-over and 64-bit bounds); 48-command `redis-cli` session
 identical to real Redis; 7 raw-socket cases with binary members byte-identical.
 
@@ -429,7 +430,7 @@ convention, or are documented quirks):
   `-0` once a zset has switched to its skiplist encoding — copying that would
   mean tracking encoding conversions for a value almost nobody sends.
 
-**Checked:** 383 tests green; **347-command raw-socket differential run
+**Checked:** 361 tests green; **347-command raw-socket differential run
 byte-identical to real Redis except the two listed cases** (Grisu2 `7e22`,
 `ZADD NX` on a wrong-type key); 41-command `redis-cli` session identical;
 1M-member load identical at rank 500,000.
@@ -459,4 +460,75 @@ What this ticket added is proof it holds everywhere:
 - The same 80 combinations plus `TYPE` cases replayed against real Redis on a
   raw socket: **104 / 104 byte-identical.**
 
-**Checked:** 390 tests green; 25-command `redis-cli` session identical.
+**Checked:** 368 tests green; 25-command `redis-cli` session identical.
+
+### RJ-30 — closing the phase-2 test gaps
+
+*2026-12-01*
+
+Went through the ticket's list against what the earlier tickets already pinned:
+
+| Ticket asks for | Where it's covered |
+|---|---|
+| Happy path per command, per type | `ListCommandsTest`, `HashCommandsTest`, `SetCommandsTest`, `ZsetCommandsTest`, `TypeCommandTest`, `SetCommandTest`, `GetCommandTest` |
+| Empty collection removes the key | LPOP/RPOP (single and count), HDEL, SREM, ZREM — one test each |
+| WRONGTYPE for the wrong type | `WrongTypeTest` — all 80 combinations, key left unchanged |
+| `LRANGE` negative / out-of-range / start > stop | `ListValueTest` (14 cases from real Redis) + `ListCommandsTest` |
+| Binary-safe hash fields incl. `0xFF` | `HashValueTest`, `HashCommandsTest` (`0xFF`, `0xFF 0x00`, empty) |
+| `SADD` of an existing member → 0 | `SetCommandsTest`, `SetValueTest` |
+| Zset ties, incl/excl bounds, score update, map + skip list in sync after `ZREM` | `SkipListTest`, `ZSetValueTest`, `ZsetCommandsTest` |
+| `TYPE` on a missing key → `none` | `TypeCommandTest` |
+| Skip list ranges tested directly | `SkipListTest` incl. the 20,000-step randomized model check |
+
+**Gaps that were real, now closed:**
+
+- **Pops racing pushes.** `KeyspaceLockTest` only had concurrent pushes. The
+  nastier case is a pop emptying the list — deleting the key — while another
+  client pushes into the same list object. New test: 16 pushers and 16 poppers
+  on one key; every pushed element must end up popped or still in the list.
+  With the lock removed it fails every run, and shows a second failure mode the
+  push-only test couldn't: `LPOP` reading `null` from a list another client just
+  emptied, an NPE that would kill that client's connection.
+- **Exceptions on virtual threads were invisible to JUnit.** An uncaught
+  exception on a client thread just printed a stack trace; the test could still
+  pass. Both lock tests now collect thread errors and fail on them.
+- **`SetCommandTest`** in the mirrored package: arity, overwrite, replacing a key
+  of another type, binary values, and unsupported options (`NX`, `EX`) being a
+  syntax error that stores nothing.
+
+**Correction to earlier entries:** the totals recorded for RJ-24 to RJ-26 were
+22 too high. A test class renamed in RJ-24 (`ArgumentsTest` → `NumbersTest`)
+left its old report in `target/`, and the count was summed from those reports
+without a `clean`. Corrected above (224 / 361 / 368); counts now come from
+`mvn clean test`.
+
+**Phase 2 acceptance — final regression run against real Redis 8.10.3:**
+
+| Suite | Commands | Result |
+|---|---|---|
+| `redis-cli` sessions, RJ-32 → RJ-26 (7 files) | 219 | all identical |
+| Raw-socket sorted-set suite | 347 | identical except the 2 documented differences |
+| Raw-socket wrong-type matrix + TYPE | 104 | byte-identical |
+| Score formatting, random doubles | 20,000 | 99.92% identical; all differences round-trip |
+
+**Checked:** `mvn clean test` — 374 tests, 26 classes, 0 failures.
+
+---
+
+## Phase 2 summary
+
+All five Redis types, 26 commands in total (6 from phase 1, 20 new), every one
+verified side by side with real Redis. Known, deliberate differences:
+
+1. Unsupported options are rejected with `ERR syntax error`, never ignored:
+   `SET` NX/EX/…, `ZADD` NX/XX/GT/LT/CH/INCR, `ZRANGE` BYSCORE/BYLEX/REV/LIMIT.
+2. Scores print as the true shortest form; Redis's Grisu2 occasionally prints a
+   longer equivalent (0.15% of random doubles). Same double either way.
+3. `-0` scores are stored as `0` (Redis does too for small zsets, not for large).
+4. Past Redis's encoding thresholds (sets > 512 integers / 128 members), Redis's
+   `SMEMBERS` order is hashtable order; ours stays insertion-ordered.
+5. No `FLUSHALL` yet (not in scope) — the test harness restarts the server.
+
+Carried into later phases: the keyspace lock is the thread-per-connection
+model's answer to atomicity; phase 6 measures it against a single-threaded
+event loop.

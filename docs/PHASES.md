@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phase 1 done. Phase 2 in progress — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1 and 2 done. Phase 3 next — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -102,10 +102,14 @@ and unknown-command error reply correctly.
 - [x] Sorted sets: `ZADD` `ZSCORE` `ZRANGE` `ZRANGEBYSCORE` `ZREM` — skip list plus
       hash map (RJ-25). Hand-written skip list with spans for O(log n) rank
 - [x] `TYPE`, and a wrong-type error for every command (RJ-26)
-- [ ] Phase 2 test suite gaps closed (RJ-30)
+- [x] Phase 2 test suite gaps closed (RJ-30)
 
 **Done when:** every type works from `redis-cli`, `ZRANGEBYSCORE` returns
 correct ranges, and `LPUSH` on a string key returns a `WRONGTYPE` error.
+
+✅ Verified 2026-12-01 against real Redis 8.10.3: 219 `redis-cli` commands
+identical, 451 raw-socket commands byte-identical apart from two documented
+cases, 374 JUnit tests green. Details in [WORKLOG.md](WORKLOG.md).
 
 ---
 

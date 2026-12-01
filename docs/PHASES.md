@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1–4 done. Phase 5 in progress — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1–5 done. Phase 6 next — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -202,11 +202,15 @@ a browser from the session.
 - [x] Replay on startup (RJ-41)
 - [x] AOF rewrite: compact to the minimal command set, buffering writes during the
       rewrite (RJ-42)
-- [ ] Snapshots: stop-the-world first, measure the pause, then decide whether a
-      copy-on-write approach is worth building (RJ-43)
+- [x] Snapshots: stop-the-world first, measure the pause, then decide whether a
+      copy-on-write approach is worth building (RJ-43) — decided not yet, see WORKLOG
 
 **Done when:** `kill -9` during sustained writes loses no more than each policy
 permits, and there's a table of ops/sec per fsync policy.
+
+✅ 2026-12-01: 0 acknowledged writes lost in 9 `kill -9` runs; ops/sec per
+policy measured against real Redis, with group commit taking `always` from 365
+to ~9k SET/s. Rewrite and snapshot pauses measured (no fork in Java).
 
 ---
 

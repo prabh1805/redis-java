@@ -43,6 +43,10 @@ import com.prabh.redis.net.ByteReader;
 import com.prabh.redis.persistence.Aof;
 import com.prabh.redis.persistence.AofLoader;
 import com.prabh.redis.persistence.AofRewriter;
+import com.prabh.redis.persistence.Snapshot;
+import com.prabh.redis.persistence.SnapshotSaver;
+import com.prabh.redis.command.server.BgsaveCommand;
+import com.prabh.redis.command.server.SaveCommand;
 import com.prabh.redis.command.server.BgrewriteaofCommand;
 import com.prabh.redis.protocol.ProtocolException;
 import com.prabh.redis.protocol.RespParser;
@@ -58,6 +62,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -92,7 +97,19 @@ public class Server {
         ));
         CommandRegistry replayRegistry = new CommandRegistry(commands);
 
+        Path snapshotPath = config.dir().resolve("dump.rjdb");
         Aof aof = null;
+        // like redis: with appendonly on, the AOF is the source of truth; otherwise the snapshot
+        if (!config.appendOnly() && Files.exists(snapshotPath)) {
+            long start = System.nanoTime();
+            keyspace.lock().lock();
+            try {
+                int loaded = Snapshot.load(snapshotPath, keyspace);
+                System.out.printf("snapshot: loaded %d keys in %d ms%n", loaded, (System.nanoTime() - start) / 1_000_000);
+            } finally {
+                keyspace.lock().unlock();
+            }
+        }
         if (config.appendOnly()) {
             Path aofPath = config.dir().resolve("appendonly.aof");
             long start = System.nanoTime();
@@ -105,6 +122,9 @@ public class Server {
         }
         Aof appendOnly = aof;
         // server commands need the persistence objects, so they join the list once those exist
+        SnapshotSaver saver = new SnapshotSaver(keyspace, snapshotPath);
+        commands.add(new SaveCommand(saver));
+        commands.add(new BgsaveCommand(saver));
         commands.add(new BgrewriteaofCommand(new AofRewriter(keyspace, aof, config.dir().resolve("appendonly.aof"))));
         CommandRegistry commandRegistry = new CommandRegistry(commands);
         new ExpiryCollector(keyspace).start();

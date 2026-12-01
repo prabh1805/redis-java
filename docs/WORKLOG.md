@@ -94,7 +94,10 @@ bytes) is compared on a raw socket, byte for byte.
 - AOF rewrite without `fork()`: freeze the dataset under the lock, write the
   file in the background, buffer writes made meanwhile and swap atomically —
   measured the price of no fork at 1M keys: a 241–250 ms pause vs Redis's 2 ms.
-- Test suite: 523 JUnit 5 tests, all green (as of RJ-42).
+- Designed a checksummed binary snapshot format (exact doubles, binary-safe,
+  atomic temp-file-and-rename writes) with SAVE/BGSAVE and startup loading;
+  1M keys → 32 MB, loaded in 222 ms.
+- Test suite: 530 JUnit 5 tests, all green (as of RJ-43, phase 5 complete).
 
 ---
 
@@ -1164,6 +1167,73 @@ rewrite; 500 overwrites collapse to one line; 200-item list → 4 `RPUSH`es of
 up to 64; writes *between* freeze and swap and *after* the swap all survive
 (including a `DEL` of a key that was in the frozen data); expired keys left out;
 appendonly-off mode; the command's replies.
+
+### RJ-43 — snapshots: `SAVE`, `BGSAVE`, load on startup
+
+*2026-12-01*
+
+**The format** (`persistence/Snapshot`, documented in the class): `"RJDB"`,
+version 1, then per key a type byte, the key, the deadline (unix ms, -1 for
+none) and the value — strings as bytes; lists and sets as count + items;
+hashes as count + field/value pairs; zsets as count + member + the score's raw
+64-bit pattern, so `0.1`, `-inf` and `5e-324` come back bit-for-bit. Then
+`0xFF` and a CRC32 of everything before it. Lengths are 4-byte big-endian.
+Not RDB, by decision — our replica (phase 7) only ever talks to our master.
+
+**Commands** (`command/server/`, checked against real Redis): `SAVE` (arity 1,
+`+OK`, everyone waits — the disk write included, as in Redis) and `BGSAVE`
+(arity -1, `+Background saving started`; `ERR Background save already in
+progress`; `SCHEDULE` accepted — with no fork to wait for it just starts;
+anything else `ERR syntax error`). Both write to a temp file, fsync and rename,
+so a crash mid-save leaves the previous snapshot whole.
+
+**Startup:** with appendonly on, the AOF is the truth (as in Redis); otherwise
+`dump.rjdb` is loaded if present. A bad checksum, truncation or the wrong magic
+refuses to start rather than coming up with part of the data. Keys whose
+deadline passed while on disk are skipped.
+
+**The pause** (BGSAVE freezes the data under the lock, then writes off it):
+
+| | ours — freeze | real Redis — fork |
+|---|---|---|
+| 100k keys | 46–48 ms (worst client stall 55–56 ms) | 18 ms fork (worst 19 ms) |
+| 1M keys | 128–131 ms (worst 137–139 ms) | 5 ms fork (worst 13.5 ms) |
+| writing the file | 8 ms / 29–34 ms, off the lock | in the child |
+
+(The 100k freeze is probably inflated by a cold JVM — it's barely a third of
+the 1M figure.) A snapshot of 1M keys is 32 MB (the rewritten AOF was 41 MB)
+and loads in 222 ms.
+
+**Copy-on-write — decided against for now, with the numbers above.** What it
+would take: a snapshot "epoch"; a background thread walking keys and writing
+each one; and *before any write touches a key the walk hasn't reached*, saving
+that key's old value first. The catch is in the code we have: commands fetch a
+value and mutate the collection *in place* (`list.pushLeft(...)`), so every
+mutating command would need a get-for-write path that triggers the save — a
+change across all 16 write commands and the keyspace API, for a pause of
+~0.13 ms per thousand keys. Worth building if datasets grow to tens of millions
+of keys or the pause shows up in p99 under real traffic; today it doesn't pay.
+The same mechanism would remove the 241–250 ms AOF-rewrite freeze from RJ-42.
+
+**Checked:** `mvn clean test` — 530 tests: every type round-trips (binary
+keys/values, TTLs, exact zset doubles, intset and listpack set order, hash
+order); keys expired while on disk skipped; a flipped byte, a truncated file
+and a non-snapshot are all refused; the byte layout matches the documented one;
+the commands' replies; no temp file left behind. Live: restart on a 1M-key
+snapshot.
+
+---
+
+## Phase 5 summary
+
+The server now survives restarts two ways — an append-only log with Redis's
+three fsync policies and a compacting rewrite, and point-in-time snapshots in
+our own checksummed format. The two findings worth keeping: **group commit**
+(one fsync per batch, outside the lock) took `fsync always` from 365 to ~9,000
+SET/s, ahead of real Redis's 7,168 on this machine; and **the price of no
+`fork()`** is a stop-the-world freeze — 128–131 ms per million keys for a
+snapshot, 241–250 ms for an AOF rewrite — where Redis pays 2–5 ms. Commands
+added: `PEXPIREAT` `BGREWRITEAOF` `SAVE` `BGSAVE` (37 in total).
 
 ---
 

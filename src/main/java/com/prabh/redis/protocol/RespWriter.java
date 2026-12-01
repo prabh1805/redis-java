@@ -3,6 +3,7 @@ package com.prabh.redis.protocol;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 
 public class RespWriter {
     private static final byte[] CRLF = {'\r', '\n'};
@@ -41,6 +42,19 @@ public class RespWriter {
 
     public void writeNull() throws IOException {
         out.write("$-1\r\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** A RESP array of bulk strings; an empty list is written as the empty array {@code *0}. */
+    public void writeArray(List<byte[]> items) throws IOException {
+        out.write(("*" + items.size() + "\r\n").getBytes(StandardCharsets.US_ASCII));
+        for (byte[] item : items) {
+            writeBulkString(item);
+        }
+    }
+
+    /** The null array {@code *-1}, which Redis uses for e.g. LPOP with a count on a missing key. */
+    public void writeNullArray() throws IOException {
+        out.write("*-1\r\n".getBytes(StandardCharsets.US_ASCII));
     }
 
     public void writeInteger(long num) throws IOException{

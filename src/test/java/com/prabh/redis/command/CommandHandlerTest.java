@@ -222,6 +222,22 @@ class CommandHandlerTest {
         assertEquals("-ERR unknown command ''\r\n", run(""));
     }
 
+    @Test
+    void aWrongTypeFromACommandBecomesRedisWrongTypeError() throws Exception {
+        Recording wrongType = new Recording("wt", 1) {
+            @Override
+            public void execute(List<byte[]> args, Keyspace keyspace, RespWriter writer) {
+                throw new com.prabh.redis.store.WrongTypeException();
+            }
+        };
+        CommandHandler h = new CommandHandler(new RespWriter(out), new Keyspace(), new CommandRegistry(List.of(wrongType)));
+
+        out.reset();
+        h.handle(List.of("wt".getBytes()));
+
+        assertEquals("-WRONGTYPE Operation against a key holding the wrong kind of value\r\n", out.toString());
+    }
+
     // ---- phase-1 behaviour, end to end ----------------------------------------------------
 
     @Test

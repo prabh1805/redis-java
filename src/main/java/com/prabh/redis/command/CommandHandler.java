@@ -2,6 +2,7 @@ package com.prabh.redis.command;
 
 import com.prabh.redis.protocol.RespWriter;
 import com.prabh.redis.store.Keyspace;
+import com.prabh.redis.store.WrongTypeException;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -32,11 +33,19 @@ public class CommandHandler {
         if (cmd == null) {
             respWriter.writeError(unknownCommandError(command));
         } else if (arityMatches(command.size(), cmd.arity())) {
-            cmd.execute(command, keyspace, respWriter);
+            execute(cmd, command);
         } else {
             respWriter.writeError("ERR wrong number of arguments for '" + name + "' command");
         }
         respWriter.flush();
+    }
+
+    private void execute(Command cmd, List<byte[]> command) throws IOException {
+        try {
+            cmd.execute(command, keyspace, respWriter);
+        } catch (WrongTypeException e) {
+            respWriter.writeError(e.getMessage());
+        }
     }
 
     private static boolean arityMatches(int size, int arity) {

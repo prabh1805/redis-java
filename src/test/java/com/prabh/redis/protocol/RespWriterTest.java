@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -59,6 +60,37 @@ class RespWriterTest {
 
         byte[] expected = {'$', '4', '\r', '\n', (byte) 0xFF, 0x00, '\r', '\n', '\r', '\n'};
         assertArrayEquals(expected, out.toByteArray());
+    }
+
+    @Test
+    void writesAnArrayOfBulkStrings() throws Exception {
+        writer.writeArray(List.of("a".getBytes(), "bc".getBytes()));
+
+        assertArrayEquals("*2\r\n$1\r\na\r\n$2\r\nbc\r\n".getBytes(), out.toByteArray());
+    }
+
+    @Test
+    void writesAnEmptyArray() throws Exception {
+        writer.writeArray(List.of());
+
+        assertArrayEquals("*0\r\n".getBytes(), out.toByteArray());
+    }
+
+    @Test
+    void writesArrayItemsBinarySafeIncludingEmptyOnes() throws Exception {
+        writer.writeArray(List.of(new byte[]{(byte) 0xFF, '\r', '\n'}, new byte[0]));
+
+        byte[] expected = {'*', '2', '\r', '\n',
+                '$', '3', '\r', '\n', (byte) 0xFF, '\r', '\n', '\r', '\n',
+                '$', '0', '\r', '\n', '\r', '\n'};
+        assertArrayEquals(expected, out.toByteArray());
+    }
+
+    @Test
+    void writesTheNullArray() throws Exception {
+        writer.writeNullArray();
+
+        assertArrayEquals("*-1\r\n".getBytes(), out.toByteArray());
     }
 
     @Test

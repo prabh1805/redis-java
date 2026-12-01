@@ -43,7 +43,7 @@ the point.
 - [x] RESP parser — reads arrays of bulk strings, which is all a client sends.
       Other types aren't parsed (only needed later, e.g. reading replies as a replica)
 - [x] RESP serializer — simple string, error, integer, bulk string, null.
-      Array writer still missing (phase 2 needs it for `LRANGE` etc.)
+      Array writer added in phase 2 (RJ-21)
 - [x] Command dispatch
 - [x] `PING`, `ECHO`, `SET`, `GET`, `DEL`, `EXISTS`
 - [x] Keyspace — `ConcurrentHashMap<Key, byte[]>`. Values become a `Value`
@@ -94,7 +94,7 @@ and unknown-command error reply correctly.
 - [x] Dispatcher: one class per command behind a `Command` interface and a
       registry; Redis's signed arity checked in one place (RJ-31, RJ-32)
 - [x] Dispatcher tests; unknown-command error byte-identical to real Redis (RJ-33)
-- [ ] `Value` type per key, and a RESP array writer (RJ-21)
+- [x] `Value` type per key, RESP array writer, one central wrong-type check (RJ-21)
 - [ ] Lists: `LPUSH` `RPUSH` `LPOP` `RPOP` `LRANGE` `LLEN` (RJ-22)
 - [ ] Hashes: `HSET` `HGET` `HGETALL` `HDEL` (RJ-23)
 - [ ] Sets: `SADD` `SREM` `SMEMBERS` `SISMEMBER` (RJ-24)

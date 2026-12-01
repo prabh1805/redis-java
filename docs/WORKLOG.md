@@ -25,7 +25,11 @@ bytes) is compared on a raw socket, byte for byte.
 - Found and fixed a locale bug: a JVM with a Turkish default locale lowercases
   `PING` to `pıng` (dotless ı) and rejects valid commands; fixed with
   `Locale.ROOT` and pinned with a regression test.
-- Test suite: 113 JUnit 5 tests, no sockets, all green (as of RJ-33).
+- Centralised Redis's type check: one `Keyspace.get(key, type)` throws, the
+  dispatcher writes WRONGTYPE — placed *inside* command execution after
+  confirming against real Redis that argument errors take precedence over type
+  errors.
+- Test suite: 126 JUnit 5 tests, no sockets, all green (as of RJ-21).
 
 ---
 
@@ -93,3 +97,51 @@ new `RespWriter.writeError(byte[])` — never round-tripped through `String`.
 **Checked:** 113 tests green; `redis-cli` session diffed identical; 11 raw-socket
 cases (long names, the 128-byte budget boundaries at 127/128, CR/LF, `0xFF`/NUL,
 empty name) byte-identical to real Redis.
+
+### RJ-21 — RESP arrays and where the type check lives
+
+*2026-12-01*
+
+The `Value` interface (each value carries its `Type`) and `StringValue`/`ListValue`
+landed with RJ-32. This ticket finished the groundwork:
+
+**`RespWriter.writeArray(List<byte[]>)`** and **`writeNullArray()`**. Real Redis
+answers both ways depending on the command, so both are needed:
+
+| Command on a missing key | Real Redis |
+|---|---|
+| `LRANGE` / `HGETALL` / `SMEMBERS` / `ZRANGE` | `*0` (empty array) |
+| `LPOP key` | `$-1` (null bulk) |
+| `LPOP key 2` | `*-1` (null array) |
+
+**Where the WRONGTYPE check lives — decided by probing real Redis first.** The
+obvious place is the dispatcher: look up `args[1]`, compare types, reject before
+executing. Real Redis shows that is wrong — it parses arguments *before* checking
+the key's type:
+
+```
+SET s x
+LRANGE s a b        → ERR value is not an integer or out of range   (not WRONGTYPE)
+ZADD s nan? m       → ERR value is not a valid float                 (not WRONGTYPE)
+LPOP s x            → ERR value is out of range, must be positive    (not WRONGTYPE)
+```
+
+So the check has to run inside the command, after parsing, while still not
+being repeated in every class:
+
+- `Keyspace.get(key, Type)` returns the value or null, and throws
+  `WrongTypeException` if the key holds another type. The comparison uses the
+  type tag every `Value` carries.
+- `CommandHandler` catches it and writes the exact Redis text — the only place
+  that string exists.
+- Commands bind the typed value with pattern matching, which also treats a
+  missing key as "not there":
+  `if (keyspace.get(key, Type.LIST) instanceof ListValue list) { ... }`
+- Rule for commands: do every lookup before writing any reply bytes, so a
+  WRONGTYPE never follows a half-written reply.
+
+`GET` moved onto it (it had its own copy of the WRONGTYPE string).
+
+**Checked:** 126 tests green (array encoding incl. binary and empty items, the
+typed lookup, the handler turning the exception into the error); regression
+`redis-cli` replay of all existing commands identical to real Redis.

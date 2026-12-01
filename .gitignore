@@ -2,6 +2,7 @@ target/
 .idea/
 *.iml
 dump.rdb
-.DS_Storeappendonlydir/
+.DS_Store
+appendonlydir/
 *.aof
 *.rjdb

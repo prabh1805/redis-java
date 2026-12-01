@@ -2,7 +2,7 @@
 
 Build order. Each phase ends in a server that runs and does something visible.
 
-**Status: phases 1–7 done. Phase 8 next — see [WORKLOG.md](WORKLOG.md).**
+**Status: phases 1–7 done. Phase 8 in progress — see [WORKLOG.md](WORKLOG.md).**
 Update the checkboxes as phases complete.
 
 ---
@@ -280,15 +280,15 @@ median 41–46 KB at 6–8 MB/s of stream; full resync of 1M keys ≈ 1.1 s.
 
 **Goal:** numbers, next to real Redis.
 
-**Build**
+**Build** (tickets RJ-50..52)
 
-- `redis-benchmark` runs against both your server and real Redis
-- Record: ops/sec (GET and SET), p50/p99/p99.9, memory per key, ops/sec per
-  fsync policy, ops/sec per concurrency model, snapshot pause duration, replica
-  lag
-- Profile where the gap against real Redis comes from — expect GC, object
-  headers, lack of zero-copy
-- README with the design decisions, the results, and reproduction steps
+- [x] `redis-benchmark` runs against both your server and real Redis — `bench/bench.py` (RJ-50)
+- [x] Record: ops/sec (GET and SET), p50/p99/p99.9, memory per key (RJ-50); ops/sec
+      per fsync policy (RJ-41), per concurrency model (RJ-46), snapshot pause
+      (RJ-43), replica lag (RJ-49)
+- [ ] Profile where the gap against real Redis comes from — expect GC, object
+      headers, lack of zero-copy (RJ-51)
+- [ ] README with the design decisions, the results, and reproduction steps (RJ-52)
 
 **Done when:** someone else can clone the repo and reproduce the results table.
 

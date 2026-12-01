@@ -121,7 +121,11 @@ bytes) is compared on a raw socket, byte for byte.
   replica mid-load; median lag ~45 KB at 6–8 MB/s; 1M-key full resync ≈ 1.1 s.
   The load test caught an event-loop crash (concurrent modification during a
   replica hand-over), fixed with a regression test.
-- Test suite: 556 JUnit 5 tests, all green (as of RJ-49, phase 7 complete).
+- Wrote a one-command reproducible benchmark (`bench/bench.py`) against real
+  Redis: GET/SET throughput within ±13% of Redis 8.10 at 50 connections; memory
+  per key 2.5× Redis for strings and 4–13× for small collections, explained by
+  Redis's packed encodings vs JVM objects.
+- Test suite: 556 JUnit 5 tests, all green (as of RJ-50).
 
 ---
 
@@ -1623,6 +1627,65 @@ stream for full ones, slow replicas isolated on their own threads, read-only
 replicas, automatic reconnect. Proven under load across two processes (0
 differing keys, including a `kill -9`), and the load test found and fixed a real
 event-loop crash. Commands added: `PSYNC` `ROLE` `REPLICAOF` (40 in total).
+
+---
+
+## Phase 8 — measure and write it up
+
+### RJ-50 — reproducible benchmarks against real Redis
+
+*2026-12-01*
+
+`bench/bench.py` — standard library only. It builds the project, starts this
+server (port 7379) and real Redis (7380) side by side in a temp directory, runs
+the measurements and stops both. Anyone with a JDK, Maven and Redis installed
+can rerun the table:
+
+```
+python3 bench/bench.py throughput
+python3 bench/bench.py memory
+```
+
+**Throughput** — 50 connections, 200k requests per run, median of 3 runs, keys
+drawn from 100k; p99.9 read from `redis-benchmark`'s full percentile table
+(its summary stops at p99):
+
+| test | pipeline | server | ops/sec | p50 ms | p99 ms | p99.9 ms |
+|---|---|---|---|---|---|---|
+| GET | 1 | this server | 154,799 | 0.143 | 1.015 | 4.023 |
+| GET | 1 | Redis 8.10.3 | 173,762 | 0.143 | 0.639 | 2.263 |
+| GET | 16 | this server | 2,222,222 | 0.255 | 0.871 | 1.567 |
+| GET | 16 | Redis 8.10.3 | 1,960,784 | 0.303 | 1.799 | 3.895 |
+| SET | 1 | this server | 173,160 | 0.143 | 0.631 | 4.119 |
+| SET | 1 | Redis 8.10.3 | 162,338 | 0.143 | 0.719 | 7.359 |
+| SET | 16 | this server | 1,234,568 | 0.511 | 4.703 | 5.535 |
+| SET | 16 | Redis 8.10.3 | 1,204,819 | 0.583 | 0.783 | 1.703 |
+
+Throughput is level with Redis at this concurrency on this machine (±13%,
+either way). The difference is in the tails: our worst cases are worse in two
+of the four rows (GET p99.9, pipelined SET p99) — which is where JVM pauses
+would show up; RJ-51 profiles it. One machine, one run of three: these are the
+numbers the script produces here, not a general ranking.
+
+**Memory per key** — 200,000 keys per type, ours measured as live heap after a
+full GC (`jcmd GC.run`), Redis as the change in `used_memory`:
+
+| type | this server | Redis | ratio |
+|---|---|---|---|
+| string (16-byte value) | 201 B | 80 B | 2.5× |
+| list of 10 | 759 B | 176 B | 4.3× |
+| hash of 10 | 1,431 B | 208 B | 6.9× |
+| set of 10 | 1,210 B | 176 B | 6.9× |
+| zset of 10 | 2,654 B | 208 B | 12.8× |
+
+Why the gap grows with collections: Redis stores small collections as one
+packed byte array (*listpack*) — ten members cost little more than their bytes.
+Ours is an object per member: a `byte[]` (16-byte header + data, padded to 8),
+a `Key` wrapper for hash/set/zset members, a `HashMap` entry, and for zsets a
+skip-list node with its `next`/`span` arrays and a boxed `Double` in the score
+map. A string pays for the `Key`, two `byte[]`s, a `StringValue`, a `HashMap`
+entry and two slot-array references. Closing it would mean compact encodings
+for small collections, as Redis does — the biggest single memory win available.
 
 ---
 

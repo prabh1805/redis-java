@@ -5,6 +5,10 @@ import java.util.Objects;
 
 public class Key {
 
+    // not copied, on purpose. every command builds Keys just to look things up, and the parser hands
+    // each command freshly allocated arrays nobody else holds, so a copy would double the garbage on
+    // the hottest path to guard against a write that can't happen. rule: never mutate an array after
+    // it's been wrapped in a Key, and don't mutate what bytes() hands back
     private final byte[] key;
 
     public Key(byte[] key) {

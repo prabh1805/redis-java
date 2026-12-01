@@ -171,47 +171,55 @@ class RespParserTest {
 
     @Test
     void rejectsANonDigitBulkLength() {
-        assertRejected("*1\r\n$ab\r\nPING\r\n", "invalid character in length");
+        assertRejected("*1\r\n$ab\r\nPING\r\n", "invalid bulk length");
     }
 
     @Test
     void rejectsANonDigitCount() {
-        assertRejected("*x\r\n", "invalid character in length");
+        assertRejected("*x\r\n", "invalid multibulk length");
     }
 
     @Test
     void rejectsANegativeBulkLength() {
-        assertRejected("*1\r\n$-1\r\n", "invalid character in length");
+        assertRejected("*1\r\n$-1\r\n", "invalid bulk length");
+    }
+
+    // redis treats *0 and *-N as "nothing to do": no reply, connection carries on
+    @Test
+    void aNegativeCountIsAnEmptyRequest() throws Exception {
+        RespParser parser = parserFor("*-5\r\n*1\r\n$4\r\nPING\r\n");
+        assertEquals(List.of(), parser.readCommand());
+        assertEquals(List.of("PING"), strings(parser.readCommand()));
     }
 
     @Test
-    void rejectsANegativeCount() {
-        assertRejected("*-1\r\n", "invalid character in length");
+    void aMinusWithNoDigitsIsStillInvalid() {
+        assertRejected("*-x\r\n", "invalid multibulk length");
     }
 
     @Test
     void rejectsAnEmptyBulkLength() {
-        assertRejected("*1\r\n$\r\n\r\n", "empty length");
+        assertRejected("*1\r\n$\r\n\r\n", "invalid bulk length");
     }
 
     @Test
     void rejectsAnEmptyCount() {
-        assertRejected("*\r\n", "empty length");
+        assertRejected("*\r\n", "invalid multibulk length");
     }
 
     @Test
     void rejectsABulkLengthThatOverflowsAnInt() {
-        assertRejected("*1\r\n$2147483648\r\nPING\r\n", "length too large");
+        assertRejected("*1\r\n$2147483648\r\nPING\r\n", "invalid bulk length");
     }
 
     @Test
     void rejectsABulkLengthThatWrapsToASmallPositiveValue() {
-        assertRejected("*1\r\n$4294967300\r\nPING\r\n", "length too large");
+        assertRejected("*1\r\n$4294967300\r\nPING\r\n", "invalid bulk length");
     }
 
     @Test
     void rejectsACountThatOverflowsAnInt() {
-        assertRejected("*4294967297\r\n$4\r\nPING\r\n", "length too large");
+        assertRejected("*4294967297\r\n$4\r\nPING\r\n", "invalid multibulk length");
     }
 
     @Test
@@ -244,14 +252,77 @@ class RespParserTest {
         assertRejected("*1\rX$4\r\nPING\r\n", "expected LF after length");
     }
 
+    // ---- inline protocol: every expectation below is what real redis 8 did with the same line ----
+
+    private static List<String> strings(List<byte[]> args) {
+        return args.stream().map(a -> new String(a, java.nio.charset.StandardCharsets.ISO_8859_1)).toList();
+    }
+
+    private static List<String> inline(String line) throws Exception {
+        return strings(parserFor(line.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)).readCommand());
+    }
+
     @Test
-    void rejectsAWrongLeadingByte() {
-        assertRejected("PING\r\n", "expected '*'");
+    void aLineWithoutAStarIsAnInlineCommand() throws Exception {
+        assertEquals(List.of("PING"), inline("PING\r\n"));
+        assertEquals(List.of("PING"), inline("PING\n"));
+        assertEquals(List.of("ping", "hello"), inline("ping hello\r\n"));
+        assertEquals(List.of("ECHO", "a", "b"), inline("ECHO a\tb\r\n"));
+        assertEquals(List.of("+PING"), inline("+PING\r\n"));
+    }
+
+    @Test
+    void blankLinesAreEmptyRequests() throws Exception {
+        assertEquals(List.of(), inline("\r\n"));
+        assertEquals(List.of(), inline("\n"));
+        assertEquals(List.of(), inline("   \r\n"));
+    }
+
+    // redis-cli --pipe sends this after the data; it used to make us fail with "expected '*'"
+    @Test
+    void redisCliPipeTrailerParses() throws Exception {
+        RespParser parser = parserFor("\r\n*2\r\n$4\r\nECHO\r\n$3\r\nabc\r\n");
+        assertEquals(List.of(), parser.readCommand());
+        assertEquals(List.of("ECHO", "abc"), strings(parser.readCommand()));
+    }
+
+    @Test
+    void quotesFollowRedisRules() throws Exception {
+        assertEquals(List.of("SET", "k", "a b"), inline("SET k \"a b\"\r\n"));
+        assertEquals(List.of("SET", "k", "x y"), inline("SET k 'x y'\r\n"));
+        assertEquals(List.of("SET", "k", "aA\n"), inline("SET k \"a\\x41\\n\"\r\n"));
+        assertEquals(List.of("ECHO", ""), inline("ECHO \"\"\r\n"));
+        assertEquals(List.of("it's"), inline("'it\\'s'\r\n"));
+        assertEquals(List.of("abcd"), inline("ab\"cd\"\r\n"));
+    }
+
+    @Test
+    void unbalancedQuotesAreAProtocolError() {
+        assertRejected("SET k \"unbalanced\r\n", "unbalanced quotes in request");
+        assertRejected("SET k \"ab\"c\r\n", "unbalanced quotes in request");
+        assertRejected("SET k 'ab\r\n", "unbalanced quotes in request");
+    }
+
+    @Test
+    void anInlineLineOver64KbIsRejected() {
+        assertRejected("x".repeat(70_000), "too big inline request");
+    }
+
+    // a NUL hides the newline from redis's strchr, so the line only ends at the 64KB limit
+    @Test
+    void aNulInAnInlineLineKeepsItOpenUntilTheLimit() {
+        assertClientDisconnected("ECHO a\u0000b\r\nPING\r\n");
+        assertRejected("ECHO a\u0000b\r\n" + "x".repeat(70_000), "too big inline request");
+    }
+
+    @Test
+    void wrongElementByteNamesTheByte() {
+        assertRejected("*1\r\nPING\r\n", "expected '$', got 'P'");
     }
 
     @Test
     void rejectsAWrongElementByte() {
-        assertRejected("*1\r\n:4\r\n", "expected '$'");
+        assertRejected("*1\r\n:4\r\n", "expected '$', got ':'");
     }
 
     @Test

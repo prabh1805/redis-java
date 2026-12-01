@@ -61,9 +61,10 @@ original plan)
 - [x] Client disconnect logs a `Protocol error: expected '*'` stack trace —
       treat end-of-stream as a clean close
 - [x] Parser doesn't reject malformed input (non-digit lengths, negative counts)
-- [ ] `Key` keeps the caller's array instead of copying it — still open. Harmless
-      today because the parser allocates a fresh array per argument and nothing
-      mutates them, but `Key.bytes()` (added in phase 2) hands that same array out
+- [x] `Key` keeps the caller's array instead of copying it — kept that way on
+      purpose (2026-12-01): copying on every lookup doubles allocation on the hot
+      path, and the parser gives each command arrays nobody else holds. The
+      ownership rule is written down in `Key`
 - [x] Remove the per-command debug `println` in `Server`
 - [x] No tests yet
 

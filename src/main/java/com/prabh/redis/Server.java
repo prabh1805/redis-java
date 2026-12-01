@@ -47,6 +47,7 @@ import java.io.OutputStream;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 public class Server {
@@ -96,7 +97,7 @@ public class Server {
                             handler.handle(command);
                         }
                     } catch (ProtocolException e) {
-                        respWriter.writeError("ERR Protocol error: " + e.getMessage());
+                        respWriter.writeError(("ERR Protocol error: " + e.getMessage()).getBytes(StandardCharsets.ISO_8859_1));
                         respWriter.flush();
                         drain(clientSocket, 32 * 1024 * 1024);
                     }

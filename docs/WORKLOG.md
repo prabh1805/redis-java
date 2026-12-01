@@ -71,7 +71,11 @@ bytes) is compared on a raw socket, byte for byte.
   Benchmarked side by side against the naive build and real Redis, including
   where ours still trails Redis and why (per-key cost; Redis's fast expire
   cycles).
-- Test suite: 428 JUnit 5 tests, all green (as of RJ-36, phase 3 complete).
+- Added Redis's inline protocol (a port of `sdssplitargs`: quoting, `\xHH`
+  escapes, unbalanced-quote and 64 KB limits) and aligned protocol-error replies
+  with Redis, which made `redis-cli --pipe` bulk loads exit cleanly; 27 of 29
+  malformed-input cases byte-identical to Redis, the other two deliberate.
+- Test suite: 436 JUnit 5 tests, all green (as of RJ-37).
 
 ---
 
@@ -801,3 +805,43 @@ Open items, for the user to decide on:
 3. `redis-cli --pipe` exits 1 because our parser rejects its trailing empty line
    (inline protocol), found in RJ-35.
 4. `EXPIRE` `NX XX GT LT` not implemented (syntax error).
+
+---
+
+## Cross-cutting fixes
+
+### RJ-37 — inline protocol, Redis's protocol errors, `redis-cli --pipe`
+
+*2026-12-01 · Bug under the phase 1 epic*
+
+**Problem.** The parser only accepted requests starting with `*`. Real Redis
+also takes the *inline* protocol — a plain line like `PING` or `SET k "a b"` —
+and skips blank lines. `redis-cli --pipe` ends with a blank line before its
+final `ECHO`, so every bulk load loaded every key and then failed with
+`ERR Protocol error: expected '*'` and exit status 1 (found in RJ-35).
+
+**Fix.**
+- A line not starting with `*` is read up to `\n` (max 64 KB) and split by
+  `InlineSplitter`, a port of Redis's `sdssplitargs`: whitespace separates;
+  `"..."` takes `\n \r \t \b \a \xHH` escapes; `'...'` takes only `\'`;
+  a closing quote must be followed by whitespace or the end.
+- Blank lines, `*0` and `*-N` are empty requests — no reply, connection
+  carries on.
+- Error texts now match Redis: `invalid multibulk length`, `invalid bulk length`,
+  `expected '$', got 'P'`, `unbalanced quotes in request`,
+  `too big inline request`. They're written as raw bytes so a binary byte in
+  `got 'x'` comes back as Redis sends it.
+- Matching an odd corner exactly: a NUL inside an inline line hides the newline
+  from Redis's `strchr`, so Redis keeps waiting until 64 KB pile up. Ours too.
+
+**Deliberately stricter than Redis** (kept from RJ-17): Redis skips the two
+bytes after a bulk string without checking they're `\r\n`, and assumes the
+`\n` after a length line. We reject both.
+
+**`Key` ownership**, the last phase 1 loose end, closed by decision rather than
+code: `Key` doesn't copy its array, and now says why (see PHASES.md).
+
+**Checked:** `mvn clean test` — 436 tests (new inline cases taken from real
+Redis); 29 raw protocol cases against Redis, 27 byte-identical, the 2
+differences are the strictness above; `redis-cli --pipe` of 100k keys exits 0
+with `errors: 0` on ours, as on Redis; phase 2/3 sessions unchanged.

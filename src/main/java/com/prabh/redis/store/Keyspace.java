@@ -1,13 +1,14 @@
 package com.prabh.redis.store;
 
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
+import java.util.function.BiConsumer;
 import java.util.random.RandomGenerator;
 
 public class Keyspace {
-    private final ConcurrentHashMap<Key, Value> data = new ConcurrentHashMap<>();
+    // a slot table rather than a hash map so SCAN has something stable to walk. guarded by the lock
+    private final KeyTable data = new KeyTable();
 
     // only keys with a TTL live here: key -> deadline in unix ms. keys without one cost nothing.
     // guarded by the lock below, like everything else a command touches
@@ -118,6 +119,27 @@ public class Keyspace {
             }
         }
         return expired;
+    }
+
+    // SCAN's cursor: walks slots from the top down, `count` slots per call, handing each live key to
+    // the visitor. returns the cursor for the next call, 0 when done.
+    // why top-down: removing a key moves the *last* slot into the hole. the last slot is always one
+    // already visited, so it can land in the unvisited part and come back a second time (SCAN allows
+    // duplicates) but a key that's there for the whole scan can never be skipped
+    public long scan(long cursor, int count, BiConsumer<Key, Value> visitor) {
+        int slot = (int) Math.min(cursor == 0 ? Long.MAX_VALUE : cursor, data.size()) - 1;
+        int visited = 0;
+        while (slot >= 0 && visited < count) {
+            Key key = data.keyAt(slot);
+            expireIfDue(key);
+            // if it just expired, the slot now holds an entry from the top we've already seen
+            if (data.keyAt(slot) == key) {
+                visitor.accept(key, data.valueAt(slot));
+            }
+            slot--;
+            visited++;
+        }
+        return slot < 0 ? 0 : slot + 1;
     }
 
     // lazy expiry: a key past its deadline gets deleted the moment anything looks at it.

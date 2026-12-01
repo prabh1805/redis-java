@@ -75,7 +75,13 @@ bytes) is compared on a raw socket, byte for byte.
   escapes, unbalanced-quote and 64 KB limits) and aligned protocol-error replies
   with Redis, which made `redis-cli --pipe` bulk loads exit cleanly; 27 of 29
   malformed-input cases byte-identical to Redis, the other two deliberate.
-- Test suite: 444 JUnit 5 tests, all green (as of RJ-38).
+- Implemented Redis's SCAN guarantee (every key present for the whole scan is
+  returned at least once) with a slot-array keyspace walked top-down, so
+  swap-removals can only cause duplicates, never misses — verified by a
+  300-trial property test that mutates the keyspace between every batch.
+  Measured on 1M keys: `KEYS *` stalls other clients 663 ms, a full `SCAN`
+  iteration at most 8 ms.
+- Test suite: 494 JUnit 5 tests, all green (as of RJ-39).
 
 ---
 
@@ -879,3 +885,64 @@ block every client behind the keyspace lock.
 counter for lazy vs active vs DEL, JSON escaping); live: `opsPerSec` 148,389 and
 20 clients while `redis-benchmark` ran, back to 0 afterwards; an expired key
 counted.
+
+### RJ-39 — cursor scan: `SCAN`, `KEYS`, `/api/keys`, `/api/key`
+
+*2026-12-01*
+
+**Why the keyspace changed shape.** A browsing cursor needs positions that
+stay put. `ConcurrentHashMap` has none to offer, so the keyspace moved to
+`KeyTable` — the same layout as `ExpiryTable`: a `HashMap<Key, slot>` plus
+parallel key/value arrays, swap-remove, shrink at a quarter full. Everything
+already ran under the keyspace lock, so it isn't concurrent by design.
+
+**The cursor walks slots from the top down.** That one choice gives SCAN's
+guarantee for free. Removing a key moves the *last* slot into the hole, and the
+last slot has always been visited already — so it can show up a second time
+(SCAN allows duplicates) but a key present for the whole scan is never skipped.
+New keys land at the end, behind the cursor, and may or may not be returned —
+also what SCAN promises. Expired keys met during a scan are deleted and skipped.
+`KeyspaceScanTest` checks the guarantee over 300 seeded trials with random
+adds and removes between every batch.
+
+**`SCAN cursor [MATCH p] [COUNT n] [TYPE t]`** (arity -2) and **`KEYS pattern`**
+(arity 2). Glob matching is a line-for-line port of Redis's `stringmatchlen`
+(reversed `[z-a]` ranges, unclosed `[` matching nothing, `\` escapes, a
+trailing `\` comparing literally), plus Redis's shortcut that a lone `*`
+matches *everything* — including the empty key, which the matcher itself
+wouldn't.
+
+Checked against real Redis: 29 `KEYS` patterns over 20 keys (binary and empty
+ones included) return the same sets; 12 SCAN argument errors byte-identical
+(`ERR invalid cursor`, COUNT < 1 → syntax error, `NOVALUES` text…); 8 full SCAN
+iterations with MATCH / COUNT / TYPE combinations return the same key sets.
+Cursor *values* differ by design — Redis's are reversed hash-bucket indexes,
+ours are slot positions; clients treat both as opaque.
+
+**Admin endpoints** — both do bounded work under the lock and build JSON after
+releasing it (nothing is ever written to an HTTP client while the lock is held,
+not even a 404):
+- `GET /api/keys?pattern=&cursor=&count=&type=` — one scan step (count capped
+  at 1,000 slots) → `{cursor, keys: [{key, type, ttl}]}`.
+- `GET /api/key?key=` — the value by type: string (first 4 KB), list / set
+  (first 100), hash (first 100 pairs), zset (first 100 with Redis-formatted
+  scores), plus `length` and `truncated`. Hash and set got size-limited
+  accessors so a million-field hash isn't walked to show 100.
+- Query strings are percent-decoded straight to bytes, so `?key=%FFk` reaches
+  the binary key `0xFF 'k'`; non-UTF-8 bytes come back as base64.
+
+**Measured on 1M keys** (another client PINGing throughout):
+
+| | ours | real Redis |
+|---|---|---|
+| `KEYS *` — worst stall for other clients | 663 ms | 289 ms |
+| full `SCAN COUNT 100` — worst stall | 8.2 ms | 3.6 ms |
+
+Ours stalls longer on `KEYS` partly because the ~20 MB reply is written to the
+socket *while the lock is held*: the reply buffer is 8 KB, so a huge reply
+flushes repeatedly inside the command. That affects any huge reply
+(`LRANGE 0 -1` on a long list too) — noted for phase 6, where the event loop
+writes replies after the command finishes.
+
+**Checked:** `mvn clean test` — 494 tests; live `curl` of both endpoints and
+`redis-cli SCAN`.

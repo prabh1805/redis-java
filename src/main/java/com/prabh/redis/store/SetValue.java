@@ -52,6 +52,26 @@ public class SetValue implements Value {
         return members.isEmpty();
     }
 
+    public int size() {
+        return members.size();
+    }
+
+    // the first `limit` members in SMEMBERS order. sorting only happens while it's a small intset
+    public List<byte[]> members(int limit) {
+        List<byte[]> all = allIntegers ? members() : null;
+        if (all != null) {
+            return all.subList(0, Math.min(limit, all.size()));
+        }
+        List<byte[]> result = new ArrayList<>();
+        for (Key key : members) {
+            if (result.size() >= limit) {
+                break;
+            }
+            result.add(key.bytes());
+        }
+        return result;
+    }
+
     public List<byte[]> members() {
         List<byte[]> result = new ArrayList<>(members.size());
         for (Key key : allIntegers ? sortedByNumber() : members) {

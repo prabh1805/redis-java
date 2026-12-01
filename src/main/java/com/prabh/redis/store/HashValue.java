@@ -32,6 +32,23 @@ public class HashValue implements Value {
         return fields.isEmpty();
     }
 
+    public int size() {
+        return fields.size();
+    }
+
+    // the first `limit` pairs, for showing a big hash without touching all of it
+    public List<byte[]> fieldsAndValues(int limit) {
+        List<byte[]> result = new ArrayList<>();
+        for (Map.Entry<Key, byte[]> entry : fields.entrySet()) {
+            if (result.size() >= limit * 2) {
+                break;
+            }
+            result.add(entry.getKey().bytes());
+            result.add(entry.getValue());
+        }
+        return result;
+    }
+
     // field1, value1, field2, value2 ... the shape HGETALL replies with
     public List<byte[]> fieldsAndValues() {
         List<byte[]> result = new ArrayList<>(fields.size() * 2);

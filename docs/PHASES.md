@@ -169,8 +169,8 @@ unexplained 90 s stall in 12 runs — see [WORKLOG.md](WORKLOG.md).
 - [x] JDK `HttpServer` on port 8080 (RJ-38)
 - [x] Atomic counters for stats, updated during command execution — no keyspace
       access needed (RJ-38)
-- [ ] Cursor-based key scan that yields between batches (RJ-39)
-- [x] `GET /api/stats` (RJ-38); [ ] `/api/keys`, `/api/key` (RJ-39); [ ] `/api/stream` (RJ-40)
+- [x] Cursor-based key scan that yields between batches (RJ-39) — plus `SCAN` and `KEYS`
+- [x] `GET /api/stats` (RJ-38); [x] `/api/keys`, `/api/key` (RJ-39); [ ] `/api/stream` (RJ-40)
 - [ ] Dashboard: plain HTML and JavaScript, no framework. Live ops/sec chart, key
       browser, value inspector (RJ-40)
 

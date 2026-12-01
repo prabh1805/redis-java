@@ -10,7 +10,9 @@ import com.prabh.redis.command.generic.DbsizeCommand;
 import com.prabh.redis.command.generic.DelCommand;
 import com.prabh.redis.command.generic.ExistsCommand;
 import com.prabh.redis.command.generic.ExpireCommand;
+import com.prabh.redis.command.generic.KeysCommand;
 import com.prabh.redis.command.generic.PersistCommand;
+import com.prabh.redis.command.generic.ScanCommand;
 import com.prabh.redis.command.generic.TtlCommand;
 import com.prabh.redis.command.generic.TypeCommand;
 import com.prabh.redis.command.hash.HdelCommand;
@@ -79,6 +81,7 @@ public class Server {
                 new PingCommand(), new EchoCommand(),
                 new DelCommand(), new ExistsCommand(), new TypeCommand(),
                 new ExpireCommand(), new TtlCommand(), new PersistCommand(), new DbsizeCommand(),
+                new ScanCommand(), new KeysCommand(),
                 new GetCommand(), new SetCommand(), new SetexCommand(),
                 new LpushCommand(), new RpushCommand(), new LpopCommand(), new RpopCommand(),
                 new LrangeCommand(), new LlenCommand(),

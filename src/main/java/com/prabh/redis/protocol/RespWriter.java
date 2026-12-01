@@ -44,8 +44,13 @@ public class RespWriter {
         out.write("$-1\r\n".getBytes(StandardCharsets.UTF_8));
     }
 
+    // for nested replies like SCAN's [cursor, [keys...]] - the caller writes the elements
+    public void writeArrayHeader(int length) throws IOException {
+        out.write(("*" + length + "\r\n").getBytes(StandardCharsets.US_ASCII));
+    }
+
     public void writeArray(List<byte[]> items) throws IOException {
-        out.write(("*" + items.size() + "\r\n").getBytes(StandardCharsets.US_ASCII));
+        writeArrayHeader(items.size());
         for (byte[] item : items) {
             writeBulkString(item);
         }

@@ -63,12 +63,22 @@ class ExpiryCollectorTest {
         collector.start();
         try {
             long giveUp = System.nanoTime() + 2_000_000_000L;
-            while (keyspace.size() > 0 && System.nanoTime() < giveUp) {
+            while (sizeUnderLock(keyspace) > 0 && System.nanoTime() < giveUp) {
                 Thread.sleep(20);
             }
         } finally {
             collector.stop();
         }
         assertEquals(0, keyspace.size());
+    }
+
+    // the key table isn't thread safe, so read it the way everything else does - holding the lock
+    private static int sizeUnderLock(Keyspace keyspace) {
+        keyspace.lock().lock();
+        try {
+            return keyspace.size();
+        } finally {
+            keyspace.lock().unlock();
+        }
     }
 }
